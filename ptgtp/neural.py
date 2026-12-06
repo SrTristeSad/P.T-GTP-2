@@ -4,6 +4,7 @@ import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+from .hardware import resolve_device, DeviceError
 
 LABELS=('useful','noise','private')
 DIM=384
@@ -34,14 +35,15 @@ def load_model():
     return m
 
 @lru_cache(maxsize=1)
-def torch_model():
+def torch_model(device="cpu"):
     """Importação tardia: o processamento convencional não exige PyTorch."""
     try:
         import torch
         from torch import nn
     except (ImportError, OSError) as exc:
-        raise ValueError("PyTorch indisponível. Instale o extra neural ou desktop.") from exc
+        raise DeviceError("PyTorch indisponível. Instale o extra neural ou desktop.") from exc
 
+    target = resolve_device(device)
     weights = load_model()
     model = nn.Sequential(
         nn.Linear(DIM, HIDDEN),
@@ -53,17 +55,25 @@ def torch_model():
         model[0].bias.copy_(torch.tensor(weights["b1"], dtype=torch.float32))
         model[2].weight.copy_(torch.tensor(weights["w2"], dtype=torch.float32))
         model[2].bias.copy_(torch.tensor(weights["b2"], dtype=torch.float32))
-    model.eval()
+    try:
+        model = model.to(target)
+        model.eval()
+        with torch.inference_mode():
+            probe = torch.zeros((1, DIM), dtype=torch.float32).to(target)
+            torch.softmax(model(probe), dim=1).cpu()
+    except (RuntimeError, NotImplementedError, OSError) as exc:
+        raise DeviceError("Falha ao inicializar o modelo no dispositivo selecionado. Nenhuma troca automática para CPU.") from exc
     return model
 
 
-def predict_many(texts, batch_size=128):
+def predict_many(texts, batch_size=128, *, device="cpu"):
     """Inferência em lotes, com memória limitada pelo tamanho do lote."""
     from itertools import islice
 
     if batch_size < 1:
         raise ValueError("Lote inválido")
-    model = torch_model()
+    model = torch_model(device)
+    target = next(model.parameters()).device
     import torch
 
     iterator = iter(texts)
@@ -71,14 +81,17 @@ def predict_many(texts, batch_size=128):
         x = torch.zeros((len(batch), DIM), dtype=torch.float32, device="cpu")
         for row, text in enumerate(batch):
             x[row, features(text)] = 1.0
-        with torch.inference_mode():
-            probabilities = torch.softmax(model(x), dim=1).tolist()
+        try:
+            with torch.inference_mode():
+                probabilities = torch.softmax(model(x.to(target)), dim=1).cpu().tolist()
+        except (RuntimeError, NotImplementedError, OSError) as exc:
+            raise DeviceError("Falha de inferência no dispositivo selecionado. Nenhuma troca automática para CPU.") from exc
         for values in probabilities:
             yield dict(zip(LABELS, values))
 
 
-def predict(text):
-    return next(predict_many([text]))
+def predict(text, *, device="cpu"):
+    return next(predict_many([text], device=device))
 
 
 def _eligible(text):
@@ -94,7 +107,7 @@ def _reason(text, p):
         return 'privacidade_neural'
     return None
 
-def discard_reasons(texts, batch_size=128):
+def discard_reasons(texts, batch_size=128, *, device="cpu"):
     """Retorna um resultado por linha, na ordem original."""
     from itertools import islice
     if not 1 <= batch_size <= 4096:
@@ -102,10 +115,10 @@ def discard_reasons(texts, batch_size=128):
     iterator = iter(texts)
     while batch := list(islice(iterator, batch_size)):
         eligible = [text for text in batch if _eligible(text)]
-        predictions = iter(predict_many(eligible, batch_size=batch_size)) if eligible else iter(())
+        predictions = iter(predict_many(eligible, batch_size=batch_size, device=device)) if eligible else iter(())
         for text in batch:
             yield _reason(text, next(predictions)) if _eligible(text) else None
 
 
-def discard_reason(text):
-    return next(discard_reasons([text]))
+def discard_reason(text, *, device="cpu"):
+    return next(discard_reasons([text], device=device))
