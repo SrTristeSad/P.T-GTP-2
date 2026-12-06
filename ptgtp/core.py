@@ -3,10 +3,15 @@ import csv
 import hashlib
 import json
 import re
+import random
+from contextlib import ExitStack
 import unicodedata
 from pathlib import Path
 
-SUPPORTED = {".txt", ".json", ".jsonl", ".csv"}
+from .documents import read_document
+
+DOCUMENTS = {".pdf", ".docx", ".html", ".htm"}
+SUPPORTED = {".txt", ".json", ".jsonl", ".csv"} | DOCUMENTS
 WA_HEADER = re.compile(
     r"^\[?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4},?\s+"
     r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?\]?\s*(?:-\s*)?(.*)$",
@@ -24,7 +29,7 @@ PATTERNS = {
 
 def normalize(text):
     text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
-    text = "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf"})
+    text = "".join(c for c in text if c in "\n\t\u200c\u200d" or unicodedata.category(c) not in {"Cc", "Cf"})
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
@@ -64,6 +69,9 @@ def _text_field(value, field):
 
 def read_records(path, field="text", whatsapp=False):
     ext = path.suffix.lower()
+    if ext in DOCUMENTS:
+        yield from read_document(path)
+        return
     with path.open(encoding="utf-8-sig") as stream:
         if ext == ".txt":
             content = stream.read()
@@ -99,21 +107,50 @@ def input_files(source):
                   and p.suffix.lower() in SUPPORTED)
 
 
-def prepare(source, output, *, field="text", whatsapp=False, privacy=True):
-    """Gera JSONL sem sobrescrever arquivos; remove saída parcial em caso de falha."""
+def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
+            validation_output=None, validation_fraction=0.1, seed=42):
+    """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
     source, output = Path(source), Path(output)
-    if source.is_dir() and output.resolve().is_relative_to(source.resolve()):
-        raise ValueError("A saída precisa ficar fora da pasta de entrada")
+    validation = Path(validation_output) if validation_output is not None else None
+    targets = [output] if validation is None else [output, validation]
+    if len({p.resolve() for p in targets}) != len(targets):
+        raise ValueError("As saídas devem ser diferentes")
+    for target in targets:
+        if source.is_dir() and target.resolve().is_relative_to(source.resolve()):
+            raise ValueError("A saída precisa ficar fora da pasta de entrada")
     files = input_files(source)
     if not files:
         raise ValueError("Nenhum arquivo de entrada suportado")
+    validation_files = set()
+    if validation is not None:
+        if not 0 < validation_fraction < 1:
+            raise ValueError("A fração de validação deve estar entre 0 e 1")
+        if len(files) < 2:
+            raise ValueError("A divisão por fonte exige pelo menos dois arquivos")
+        shuffled = files.copy()
+        random.Random(seed).shuffle(shuffled)
+        count = max(1, min(len(files) - 1, round(len(files) * validation_fraction)))
+        validation_files = set(shuffled[:count])
+
     seen = set()
     report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}}
-    output.parent.mkdir(parents=True, exist_ok=True)
-    stream = output.open("x", encoding="utf-8", newline="\n")
+    if validation is not None:
+        report["split"] = {"train": 0, "validation": 0,
+                           "train_files": len(files) - len(validation_files),
+                           "validation_files": len(validation_files)}
+    created = []
     try:
-        with stream:
-            for path in files:
+        with ExitStack() as stack:
+            streams = {}
+            for target in targets:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                stream = target.open("x", encoding="utf-8", newline="\n")
+                created.append(target)
+                streams[target] = stack.enter_context(stream)
+            # Prefer training copies when a duplicate appears in both partitions.
+            for path in sorted(files, key=lambda p: p in validation_files):
+                is_validation = path in validation_files
+                target = validation if is_validation else output
                 for raw in read_records(path, field, whatsapp):
                     text = normalize(raw)
                     if not text or (whatsapp and text.casefold() in WA_MEDIA):
@@ -128,9 +165,14 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True):
                         report["duplicates"] += 1
                         continue
                     seen.add(digest)
-                    stream.write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
+                    streams[target].write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
                     report["accepted"] += 1
+                    if validation is not None:
+                        report["split"]["validation" if is_validation else "train"] += 1
+            if validation is not None and not all(report["split"][key] for key in ("train", "validation")):
+                raise ValueError("Partição vazia após limpeza; use mais fontes independentes")
     except BaseException:
-        output.unlink(missing_ok=True)
+        for target in created:
+            target.unlink(missing_ok=True)
         raise
     return report
