@@ -8,9 +8,9 @@ A interface desktop é o modo recomendado de uso. Selecione arquivos ou pastas, 
 
 ### Biblioteca de textos e pasta de entrada
 
-Escolha uma pasta de entrada local (o Studio lembra essa configuração). Use **+ Adicionar texto** para colar conteúdo ou carregar um TXT/Markdown, informar título, categoria e origem opcional e salvar. Cada texto vira um arquivo independente, sem criar uma pasta por documento. É possível importar arquivos individuais adicionais sem movê-los.
+Escolha uma pasta de entrada local (o Studio lembra essa configuração). Na aba principal **Biblioteca de textos**, cole conteúdo ou clique em **Escolher arquivo TXT / Markdown** (UTF-8, até 2 MiB), informe título, categoria e origem opcional. **Visualizar limpeza** mostra a prévia; **Limpar e salvar texto** grava o original e os registros limpos no mesmo arquivo local. A lista e os contadores são atualizados após salvar. A aba **Preparar dataset** concentra as configurações de exportação. Cada texto vira um arquivo independente, sem criar uma pasta por documento. É possível importar arquivos individuais adicionais sem movê-los.
 
-Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (inclusive subpastas) e os arquivos adicionais. A categoria WhatsApp aplica o parser automaticamente aos registros da biblioteca; as demais preservam a estrutura textual. Para TXT externos, o modo WhatsApp continua opcional. Título, origem e categoria ficam nos originais e não são incluídos no JSONL de treinamento. Os originais podem conter dados pessoais: mantenha a pasta privada e escolha uma saída fora dela.
+Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (inclusive subpastas) e os arquivos adicionais. A categoria WhatsApp aplica o parser automaticamente durante a limpeza; as demais preservam a estrutura textual. A exportação usa a versão limpa quando disponível, sem reaplicar o parser de WhatsApp. A opção de desativar mascaramento na exportação não desfaz o mascaramento já salvo na biblioteca. Para TXT externos, o modo WhatsApp continua opcional. Título, origem e categoria ficam nos originais e não são incluídos no JSONL de treinamento. Os originais podem conter dados pessoais: mantenha a pasta privada e escolha uma saída fora dela.
 
 ### Windows sem terminal
 
