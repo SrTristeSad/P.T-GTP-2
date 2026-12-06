@@ -2,8 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from ptgtp.library import save_text
-from ptgtp.core import prepare
+from ptgtp.library import save_text, list_texts
+from ptgtp.core import prepare, clean_library_text
 
 
 class LibraryTests(unittest.TestCase):
@@ -43,3 +43,25 @@ class LibraryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(folder, out)
             self.assertFalse(out.exists())
+
+
+    def test_cleaned_library_whatsapp_not_parsed_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "entrada"
+            folder.mkdir()
+            original = "[5/1/26, 3:46:23 PM] Ana: Meu email é teste@example.com"
+            records, counts = clean_library_text(original, "whatsapp")
+            self.assertEqual(records, ["Meu email é [EMAIL]"])
+            self.assertEqual(counts, {"EMAIL": 1})
+            path = save_text(folder, title="Conversa", category="whatsapp",
+                             text=original, cleaned_records=records)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["text"], original)
+            self.assertTrue(list_texts(folder)[0]["cleaned"])
+            out = root / "treino.jsonl"
+            prepare(folder, out)
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["text"], records[0])
+
+    def test_no_implicit_folder(self):
+        with self.assertRaises(ValueError):
+            save_text("", title="Título", category="story", text="Texto")
