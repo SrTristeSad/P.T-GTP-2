@@ -192,7 +192,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     quality_path = Path(quality_report) if quality_report is not None else None
     if quality_path is not None:
         targets.append(quality_path)
-    manifest = output.with_name(output.stem + ".tokenizer.json") if profile == "tokens" else None
+    manifest = output.with_name(output.stem + ".manifest.json") if profile == "tokens" else None
     if manifest is not None:
         targets.append(manifest)
     if len({p.resolve() for p in targets}) != len(targets):
