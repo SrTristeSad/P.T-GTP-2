@@ -2,7 +2,26 @@
 
 Preparação local de datasets para modelos de linguagem, sem remover pontuação, maiúsculas ou palavras gramaticais.
 
-## Instalação
+## Studio — aplicativo gráfico
+
+A interface desktop é o modo recomendado de uso. Selecione arquivos ou pastas, configure a limpeza, escolha o destino e clique em **Preparar dataset**. O processamento roda em segundo plano dentro do aplicativo, com progresso por arquivo, cancelamento cooperativo e relatório de resultados. Não há envio dos textos para servidores.
+
+### Windows sem terminal
+
+Acesse a aba Actions do repositório, workflow **Desktop Windows**, e baixe o artefato PT-GTP-2-Studio-Windows de uma execução bem-sucedida. Extraia o ZIP completo e abra P.T-GTP-2-Studio.exe. Mantenha os arquivos auxiliares junto ao executável. A compilação ainda precisa ser validada; o executável não é assinado digitalmente.
+
+### Executar a partir do código
+
+Em um ambiente Python 3.10 ou superior, instale o extra desktop uma vez:
+
+```sh
+python -m pip install ".[desktop]"
+ptgtp-studio
+```
+
+No Windows, após instalar as dependências no Python associado, Studio.pyw também pode ser aberto com um duplo clique. A CLI permanece disponível para automação, sem ser necessária no uso gráfico.
+
+## Instalação da CLI
 
 Python 3.10 ou superior. Não use o instalador legado.
 
@@ -31,5 +50,5 @@ A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os 
 
 O mascaramento de e-mails, CPF, telefones e URLs é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos, análise neural e interface gráfica são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos, análise neural são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
