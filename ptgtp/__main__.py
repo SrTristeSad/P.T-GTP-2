@@ -5,6 +5,7 @@ from pathlib import Path
 from .core import prepare
 from .library import CATEGORIES
 from .tokenization import PROFILES
+from .hardware import DeviceError
 
 
 def main():
@@ -26,6 +27,7 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, default="text")
     parser.add_argument("--tokenizer", type=Path, help="Tokenizer JSON local do modelo")
     parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--device", default="cpu", help="CPU ou dispositivo PyTorch detectado, ex.: cuda:0, xpu:0, mps")
     args = parser.parse_args()
     try:
         result = prepare(args.input, args.output, field=args.field, whatsapp=args.whatsapp,
@@ -34,7 +36,9 @@ def main():
                          advanced=args.advanced, category=args.category, batch_size=args.batch_size,
                          near_duplicates=args.near_duplicates, similarity_threshold=args.similarity_threshold,
                          quality_report=args.quality_report, quality_neural=args.advanced,
-                         profile=args.profile, tokenizer_path=args.tokenizer, max_tokens=args.max_tokens)
+                         profile=args.profile, tokenizer_path=args.tokenizer, max_tokens=args.max_tokens, device=args.device)
+    except DeviceError as exc:
+        parser.exit(1, f"Erro: {exc}\n")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Erro: {type(exc).__name__}. Verifique os caminhos e formatos de entrada.\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
