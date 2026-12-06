@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from ptgtp.library import save_text, list_texts
+from ptgtp.library import save_text, list_texts, open_text, delete_text
 from ptgtp.core import prepare, clean_library_text
 
 
@@ -65,3 +65,34 @@ class LibraryTests(unittest.TestCase):
     def test_no_implicit_folder(self):
         with self.assertRaises(ValueError):
             save_text("", title="Título", category="story", text="Texto")
+
+
+    def test_edit_and_delete_library_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = save_text(tmp, title="Primeiro", category="story", text="A")
+            original = open_text(tmp, p.name)
+            same = save_text(tmp, title="Revisado", category="story", text="B",
+                             cleaned_records=["B"], document_id=p.name,
+                             expected_revision=original["revision"])
+            self.assertEqual(same, p)
+            self.assertEqual(len(list_texts(tmp)), 1)
+            current = open_text(tmp, p.name)
+            self.assertEqual(current["title"], "Revisado")
+            with self.assertRaises(ValueError):
+                delete_text(tmp, p.name, original["revision"])
+            with self.assertRaises(ValueError):
+                save_text(tmp, title="Inválido", category="story", text="C",
+                          document_id=p.name, expected_revision=original["revision"])
+            self.assertEqual(open_text(tmp, p.name)["text"], "B")
+            delete_text(tmp, p.name, current["revision"])
+            self.assertFalse(p.exists())
+
+    def test_cannot_delete_external_json_or_traverse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            external = Path(tmp) / "external.ptgtp.json"
+            external.write_text('{"text":"original"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                delete_text(tmp, external.name, "invalid")
+            with self.assertRaises(ValueError):
+                open_text(tmp, "../external.ptgtp.json")
+            self.assertTrue(external.exists())
