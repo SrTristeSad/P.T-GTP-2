@@ -22,3 +22,6 @@ ptgtp = "ptgtp.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["ptgtp*"]
+
+[tool.setuptools.package-data]
+ptgtp = ["preparation-model.json"]
