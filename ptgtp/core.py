@@ -107,18 +107,24 @@ def input_files(source):
                   and p.suffix.lower() in SUPPORTED)
 
 
+class ProcessingCancelled(Exception):
+    """Cancelamento solicitado pelo usuário."""
+
+
 def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
-            validation_output=None, validation_fraction=0.1, seed=42):
+            validation_output=None, validation_fraction=0.1, seed=42,
+            progress=None, cancelled=None):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
-    source, output = Path(source), Path(output)
+    sources = [Path(source)] if isinstance(source, (str, Path)) else [Path(p) for p in source]
+    output = Path(output)
     validation = Path(validation_output) if validation_output is not None else None
     targets = [output] if validation is None else [output, validation]
     if len({p.resolve() for p in targets}) != len(targets):
         raise ValueError("As saídas devem ser diferentes")
     for target in targets:
-        if source.is_dir() and target.resolve().is_relative_to(source.resolve()):
+        if any(p.is_dir() and target.resolve().is_relative_to(p.resolve()) for p in sources):
             raise ValueError("A saída precisa ficar fora da pasta de entrada")
-    files = input_files(source)
+    files = sorted({p.resolve() for source in sources for p in input_files(source)})
     if not files:
         raise ValueError("Nenhum arquivo de entrada suportado")
     validation_files = set()
@@ -148,10 +154,16 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                 created.append(target)
                 streams[target] = stack.enter_context(stream)
             # Prefer training copies when a duplicate appears in both partitions.
-            for path in sorted(files, key=lambda p: p in validation_files):
+            for index, path in enumerate(sorted(files, key=lambda p: p in validation_files)):
+                if cancelled and cancelled():
+                    raise ProcessingCancelled()
+                if progress:
+                    progress(index, len(files))
                 is_validation = path in validation_files
                 target = validation if is_validation else output
                 for raw in read_records(path, field, whatsapp):
+                    if cancelled and cancelled():
+                        raise ProcessingCancelled()
                     text = normalize(raw)
                     if not text or (whatsapp and text.casefold() in WA_MEDIA):
                         report["empty"] += 1
@@ -169,10 +181,14 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                     report["accepted"] += 1
                     if validation is not None:
                         report["split"]["validation" if is_validation else "train"] += 1
+            if cancelled and cancelled():
+                raise ProcessingCancelled()
             if validation is not None and not all(report["split"][key] for key in ("train", "validation")):
                 raise ValueError("Partição vazia após limpeza; use mais fontes independentes")
     except BaseException:
         for target in created:
             target.unlink(missing_ok=True)
         raise
+    if progress:
+        progress(len(files), len(files))
     return report
