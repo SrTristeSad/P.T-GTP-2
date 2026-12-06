@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from .core import prepare, ProcessingCancelled, SUPPORTED
 from .library_view import LibraryView
+from .library import CATEGORIES
 
 STYLE = """
 QMainWindow, QWidget#root { background: #f2f5fa; color: #17233a; }
@@ -119,13 +120,20 @@ class Window(QMainWindow):
             button.clicked.connect(callback)
             buttons.addWidget(button)
         left_layout.addLayout(buttons)
-        left_layout.addWidget(QLabel("TXT · PDF · DOCX · HTML · JSON · JSONL · CSV", objectName="muted"))
+        left_layout.addWidget(QLabel("TXT · MD · PDF · DOCX · HTML · JSON · JSONL · CSV", objectName="muted"))
 
         right, right_layout = self.panel("2  ·  Configuração")
         columns.addWidget(right, 1)
         self.privacy = QCheckBox("Mascarar CPF, e-mail, telefone e URLs")
         self.privacy.setChecked(True)
         self.whatsapp = QCheckBox("Interpretar TXT externos como exportações do WhatsApp")
+        self.advanced = QCheckBox("Limpeza inteligente com PyTorch")
+        self.advanced.setChecked(True)
+        self.category = QComboBox()
+        for key, label in CATEGORIES.items():
+            if key != "whatsapp":
+                self.category.addItem(label, key)
+        self.category.setCurrentIndex(self.category.findData("other"))
         self.split = QCheckBox("Separar treinamento e validação por fonte")
         self.fraction = QSpinBox()
         self.fraction.setRange(1, 99)
@@ -134,13 +142,14 @@ class Window(QMainWindow):
         self.fraction.setEnabled(False)
         self.split.toggled.connect(self.fraction.setEnabled)
         self.field = QLineEdit("text")
-        for control in (self.privacy, self.whatsapp, self.split):
+        for control in (self.privacy, self.whatsapp, self.advanced, self.split):
             right_layout.addWidget(control)
         form = QFormLayout()
+        form.addRow("Categoria dos arquivos externos:", self.category)
         form.addRow("Validação:", self.fraction)
         form.addRow("Campo JSON/CSV:", self.field)
         right_layout.addLayout(form)
-        warning = QLabel("A proteção de privacidade é heurística. Nomes e endereços podem permanecer; revise antes de treinar ou compartilhar.", objectName="muted")
+        warning = QLabel("Escolha a categoria dos arquivos externos. A biblioteca mantém suas próprias categorias. Dados pessoais podem permanecer; revise antes de treinar.", objectName="muted")
         warning.setWordWrap(True)
         right_layout.addWidget(warning)
         right_layout.addStretch()
@@ -244,7 +253,8 @@ class Window(QMainWindow):
             return
         options = dict(field=self.field.text().strip(), whatsapp=self.whatsapp.isChecked(),
                        privacy=self.privacy.isChecked(), validation_output=validation,
-                       validation_fraction=self.fraction.value() / 100)
+                       validation_fraction=self.fraction.value() / 100,
+                       advanced=self.advanced.isChecked(), category=self.category.currentData())
         self.output_file = output
         self.summary.clear()
         self.open_folder.setEnabled(False)
@@ -280,6 +290,8 @@ class Window(QMainWindow):
         lines = [f"Arquivos: {report['files']}  |  Registros aceitos: {report['accepted']}",
                  f"Duplicados: {report['duplicates']}  |  Vazios: {report['empty']}",
                  "Mascaramentos: " + (", ".join(f"{k}: {v}" for k, v in report["redactions"].items()) or "nenhum")]
+        if report.get("advanced"):
+            lines.append("Limpeza: " + (", ".join(f"{k}: {v}" for k, v in report["cleanup"].items()) or "nenhuma ocorrência"))
         if "split" in report:
             lines.append(f"Treino: {report['split']['train']}  |  Validação: {report['split']['validation']}")
         self.summary.setPlainText("\n".join(lines))
