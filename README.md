@@ -14,11 +14,11 @@ Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (i
 
 ### Preparação neural local
 
-A biblioteca executa o classificador MLP com PyTorch: 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros. Os pesos iniciais foram preservados da versão anterior e estão incluídos no pacote. A inferência usa CPU, float32, modo de avaliação e inferência sem gradientes. Não requer GPU nem conexão à internet após a instalação. A API predict_many permite inferência em lotes; a limpeza atual ainda avalia linhas individualmente. Não houve novo treinamento.
+A biblioteca executa o classificador MLP com PyTorch: 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros. Os pesos iniciais foram preservados da versão anterior e estão incluídos no pacote. A inferência usa CPU, float32, modo de avaliação e inferência sem gradientes. Não requer GPU nem conexão à internet após a instalação. A inferência agrupa até 128 linhas por lote por padrão; o motor de limpeza agrupa até 32 registros por vez dentro de cada arquivo. A opção **Limpeza inteligente com PyTorch** na aba Preparar dataset está ativada por padrão; escolha a categoria dos arquivos externos, enquanto os registros da biblioteca mantêm sua categoria original. Registros já limpos não passam novamente pela classificação contextual. O relatório mostra remoções e alertas; suspeitas de privacidade não são excluídas automaticamente. Não houve novo treinamento.
 
 Os filtros removem linhas reconhecidas de publicidade, navegação, paginação e parágrafos adjacentes duplicados apenas nas categorias documentais. A classificação neural precisa de um sinal lexical adicional para remover ruído. Ficção, diálogos e documentação técnica não recebem essa remoção. Credenciais explícitas são mascaradas; suspeitas neurais de privacidade sem identificação precisa do trecho geram alertas, não exclusão automática.
 
-A caixa **Usar análise neural local** permite desativar a classificação. O original é mantido; a exportação usa a versão limpa salva na biblioteca. Arquivos externos processados diretamente pela aba de exportação ainda usam os filtros básicos. O classificador não é um LLM, não corrige gramática, não garante anonimização nem possui métricas de precisão validadas neste projeto.
+A caixa **Usar análise neural local** permite desativar a classificação. O original é mantido; a exportação usa a versão limpa salva na biblioteca. Arquivos externos podem receber a limpeza avançada ou apenas filtros básicos. A CLI exige --advanced para habilitá-la. O classificador não é um LLM, não corrige gramática, não garante anonimização nem possui métricas de precisão validadas neste projeto.
 
 ### Windows sem terminal
 
@@ -55,17 +55,18 @@ python -m pip install ".[documents]"
 
 ```sh
 ptgtp entrada_txt datasets/treino.jsonl
+ptgtp entrada_txt datasets/artigos.jsonl --advanced --category article --batch-size 128
 ptgtp conversa.txt datasets/chat.jsonl --whatsapp
 ptgtp dados.csv datasets/textos.jsonl --field mensagem
 ptgtp entrada_txt datasets/treino.jsonl --validation-output datasets/validacao.jsonl --validation-fraction 0.2 --seed 42
 python -m unittest discover -s tests -v
 ```
 
-TXT, JSON, JSONL, CSV e HTML em UTF-8; PDF e DOCX com o extra documents. O HTML não executa scripts nem carrega recursos externos. PDF digitalizado sem texto requer OCR externo. JSON aceita uma lista ou objeto com campo textual (padrão: text). O modo WhatsApp trata mensagens individuais, não pares de diálogo. O resultado contém registros com campo text e um relatório de contagens no terminal.
+TXT, Markdown, JSON, JSONL, CSV e HTML em UTF-8; PDF e DOCX com o extra documents. O HTML não executa scripts nem carrega recursos externos. PDF digitalizado sem texto requer OCR externo. JSON aceita uma lista ou objeto com campo textual (padrão: text). O modo WhatsApp trata mensagens individuais, não pares de diálogo. O resultado contém registros com campo text e um relatório de contagens no terminal.
 
 A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os originais não são alterados.
 
 O mascaramento de e-mails, CPF, telefones e URLs é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos, o treinamento de um classificador próprio e a análise neural em lote de arquivos externos são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos e a avaliação e melhoria do classificador são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
