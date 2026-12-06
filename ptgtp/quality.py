@@ -8,7 +8,7 @@ WORD = re.compile(r"\w+", re.UNICODE)
 MOJIBAKE = re.compile(r"[\ufffd]|(?:Ã[©£§¡³ºµ]|Â[\xa0©®])")
 
 
-def assess(text, *, neural=True, batch_size=128, check_cancel=None):
+def assess(text, *, neural=True, batch_size=128, check_cancel=None, device="cpu"):
     flags = set()
     words = WORD.findall(text)
     visible = sum(not c.isspace() for c in text)
@@ -27,7 +27,7 @@ def assess(text, *, neural=True, batch_size=128, check_cancel=None):
         if frequencies.most_common(1)[0][1] / len(words) >= 0.45:
             flags.add("repeticao_excessiva")
     if neural:
-        for reason in discard_reasons(text.splitlines(), batch_size=batch_size):
+        for reason in discard_reasons(text.splitlines(), batch_size=batch_size, device=device):
             if check_cancel:
                 check_cancel()
             if reason == "ruido_neural":
