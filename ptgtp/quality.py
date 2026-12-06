@@ -2,9 +2,9 @@
 import re
 from collections import Counter
 from .neural import discard_reasons
+from .privacy import MASK, has_unresolved_context
 
 WORD = re.compile(r"\w+", re.UNICODE)
-MASK = re.compile(r"\[(?:EMAIL|CPF|PHONE|URL|DADO_PRIVADO)\]")
 MOJIBAKE = re.compile(r"[\ufffd]|(?:Ã[©£§¡³ºµ]|Â[\xa0©®])")
 
 
@@ -13,7 +13,9 @@ def assess(text, *, neural=True, batch_size=128, check_cancel=None):
     words = WORD.findall(text)
     visible = sum(not c.isspace() for c in text)
     alnum = sum(c.isalnum() for c in text)
-    useful = MASK.sub("", text)
+    useful = re.sub(MASK, "", text)
+    if has_unresolved_context(text):
+        flags.add("contexto_privado_nao_resolvido")
     if not any(c.isalnum() for c in useful):
         flags.add("sem_conteudo_alfanumerico")
     if MOJIBAKE.search(text):
