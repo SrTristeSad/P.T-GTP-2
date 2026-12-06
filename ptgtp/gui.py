@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from .core import prepare, ProcessingCancelled, SUPPORTED
 from .library_view import LibraryView
 from .library import CATEGORIES
+from .tokenization import PROFILES
 
 STYLE = """
 QMainWindow, QWidget#root { background: #f2f5fa; color: #17233a; }
@@ -78,6 +79,9 @@ class Window(QMainWindow):
         self.setMinimumSize(760, 570)
         self.thread = self.worker = None
         self.output_file = None
+        self.export_profile = 'text'
+        self.tokenizer_path = None
+        self.max_tokens = 2048
         self.settings = QSettings("P.T-GTP-2", "Studio")
         root = QWidget(objectName="root")
         self.setCentralWidget(root)
@@ -167,6 +171,9 @@ class Window(QMainWindow):
         choose.clicked.connect(self.choose_output)
         dest.addWidget(choose)
         right_layout.addWidget(QLabel("3  ·  Arquivo de saída", objectName="section"))
+        self.profile_button = QPushButton(PROFILES[self.export_profile])
+        self.profile_button.clicked.connect(self.choose_profile)
+        right_layout.addWidget(self.profile_button)
         right_layout.addLayout(dest)
         self.panels = (left, right)
 
@@ -234,6 +241,59 @@ class Window(QMainWindow):
         for item in self.sources.selectedItems():
             self.sources.takeItem(self.sources.row(item))
 
+    def choose_profile(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Perfil de exportação")
+        dialog.resize(520, 220)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        profile = QComboBox()
+        for key, label in PROFILES.items():
+            profile.addItem(label, key)
+        profile.setCurrentIndex(profile.findData(self.export_profile))
+        path = QLineEdit(self.tokenizer_path or "")
+        path.setReadOnly(True)
+        path.setPlaceholderText("tokenizer.json do modelo")
+        choose = QPushButton("Escolher")
+        def select_tokenizer():
+            filename, _ = QFileDialog.getOpenFileName(dialog, "Selecionar tokenizer local", "", "Tokenizer (*.json)")
+            if filename:
+                path.setText(filename)
+        choose.clicked.connect(select_tokenizer)
+        row = QHBoxLayout()
+        row.addWidget(path, 1)
+        row.addWidget(choose)
+        limit = QSpinBox()
+        limit.setRange(2, 131072)
+        limit.setValue(self.max_tokens)
+        def sync(*_):
+            enabled = profile.currentData() == "tokens"
+            for control in (path, choose, limit):
+                control.setEnabled(enabled)
+        profile.currentIndexChanged.connect(sync)
+        sync()
+        form.addRow("Formato:", profile)
+        form.addRow("Tokenizer local:", row)
+        form.addRow("Tokens por sequência:", limit)
+        layout.addLayout(form)
+        note = QLabel("Use o tokenizer do modelo de destino. O Studio não baixa modelos, não adiciona tokens especiais e não trunca o texto.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        def accept():
+            if profile.currentData() == "tokens" and not path.text():
+                QMessageBox.warning(dialog, "Tokenizer necessário", "Escolha o tokenizer.json local.")
+                return
+            dialog.accept()
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.export_profile = profile.currentData()
+            self.tokenizer_path = path.text() or None
+            self.max_tokens = limit.value()
+            self.profile_button.setText(PROFILES[self.export_profile])
+
     def choose_output(self):
         filename, _ = QFileDialog.getSaveFileName(self, "Salvar dataset", "treino.jsonl", "JSON Lines (*.jsonl)")
         if filename:
@@ -254,7 +314,8 @@ class Window(QMainWindow):
         output = Path(self.destination.text())
         validation = output.with_name(output.stem + ".validacao.jsonl") if self.split.isChecked() else None
         quality = output.with_name(output.stem + ".qualidade.jsonl") if self.quality.isChecked() else None
-        if output.exists() or (validation and validation.exists()) or (quality and quality.exists()):
+        manifest = output.with_name(output.stem + ".manifest.json") if self.export_profile == "tokens" else None
+        if output.exists() or (validation and validation.exists()) or (quality and quality.exists()) or (manifest and manifest.exists()):
             QMessageBox.warning(self, "Arquivo existente", "Escolha um novo nome para evitar sobrescrever arquivos.")
             return
         options = dict(field=self.field.text().strip(), whatsapp=self.whatsapp.isChecked(),
@@ -262,7 +323,8 @@ class Window(QMainWindow):
                        validation_fraction=self.fraction.value() / 100,
                        advanced=self.advanced.isChecked(), category=self.category.currentData(),
                        near_duplicates=self.near_duplicates.isChecked(), quality_report=quality,
-                       quality_neural=self.advanced.isChecked())
+                       quality_neural=self.advanced.isChecked(), profile=self.export_profile,
+                       tokenizer_path=self.tokenizer_path, max_tokens=self.max_tokens)
         self.output_file = output
         self.summary.clear()
         self.open_folder.setEnabled(False)
@@ -298,6 +360,9 @@ class Window(QMainWindow):
         lines = [f"Arquivos: {report['files']}  |  Registros aceitos: {report['accepted']}",
                  f"Duplicados: {report['duplicates']}  |  Vazios: {report['empty']}",
                  "Mascaramentos: " + (", ".join(f"{k}: {v}" for k, v in report["redactions"].items()) or "nenhum")]
+        if report.get("profile") == "tokens":
+            lines.append(f"Sequências: {sum(report['output_rows'].values())} | Tokens: {sum(report['tokens'].values())}")
+            lines.append("Manifesto do tokenizer salvo ao lado do dataset.")
         if report.get("near_enabled"):
             lines.append(f"Quase duplicados: {report['near_duplicates']}")
         if report["cross_split_duplicates"]:
