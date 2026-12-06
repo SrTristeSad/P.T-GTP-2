@@ -124,7 +124,7 @@ class Window(QMainWindow):
 
         right, right_layout = self.panel("2  ·  Configuração")
         columns.addWidget(right, 1)
-        self.privacy = QCheckBox("Mascarar CPF, e-mail, telefone e URLs")
+        self.privacy = QCheckBox("Mascarar dados pessoais e credenciais")
         self.privacy.setChecked(True)
         self.whatsapp = QCheckBox("Interpretar TXT externos como exportações do WhatsApp")
         self.advanced = QCheckBox("Limpeza inteligente com PyTorch")
@@ -154,7 +154,7 @@ class Window(QMainWindow):
         form.addRow("Validação:", self.fraction)
         form.addRow("Campo JSON/CSV:", self.field)
         right_layout.addLayout(form)
-        warning = QLabel("Escolha a categoria dos arquivos externos. A biblioteca mantém suas próprias categorias. Dados pessoais podem permanecer; revise antes de treinar.", objectName="muted")
+        warning = QLabel("Escolha a categoria dos arquivos externos. A biblioteca mantém suas próprias categorias. O detector utiliza campos e contexto explícito. Dados pessoais podem permanecer; revise antes de treinar.", objectName="muted")
         warning.setWordWrap(True)
         right_layout.addWidget(warning)
         right_layout.addStretch()
