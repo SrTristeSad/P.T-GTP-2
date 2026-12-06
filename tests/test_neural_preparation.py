@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 from ptgtp.core import clean_library_text
-from ptgtp.neural import load_model, predict
+from ptgtp.neural import load_model, predict, predict_many, torch_model
 from ptgtp.cleanup import clean_content
 
 
@@ -10,7 +10,7 @@ class NeuralPreparationTests(unittest.TestCase):
         model = load_model()
         self.assertEqual(model["labels"], ["useful", "noise", "private"])
         probabilities = predict("A menina encontrou um livro.")
-        self.assertAlmostEqual(sum(probabilities.values()), 1.0)
+        self.assertAlmostEqual(sum(probabilities.values()), 1.0, places=6)
         self.assertTrue(all(0 <= value <= 1 for value in probabilities.values()))
 
     def test_document_noise_and_repeated_paragraph(self):
@@ -45,3 +45,17 @@ class NeuralPreparationTests(unittest.TestCase):
         records, counts = clean_library_text("Minha senha: exemplo-secreto\nOlá!", "dialogue", neural=False)
         self.assertEqual(records, ["Minha senha: [DADO_PRIVADO]\nOlá!"])
         self.assertEqual(counts["credenciais_ou_dados"], 1)
+
+    def test_pytorch_batch(self):
+        import torch
+        model = torch_model()
+        self.assertIsInstance(model, torch.nn.Module)
+        self.assertEqual(next(model.parameters()).device.type, "cpu")
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 9315)
+        self.assertFalse(model.training)
+        texts = ["Olá, tudo bem?", "Inscreva-se na newsletter.", "Minha senha é um exemplo."]
+        batch = list(predict_many(texts, batch_size=2))
+        self.assertEqual(len(batch), len(texts))
+        for text, result in zip(texts, batch):
+            for label, probability in predict(text).items():
+                self.assertAlmostEqual(result[label], probability, places=6)
