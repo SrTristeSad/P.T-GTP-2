@@ -55,7 +55,7 @@ python -m pip install ".[documents]"
 
 ```sh
 ptgtp entrada_txt datasets/treino.jsonl
-ptgtp entrada_txt datasets/artigos.jsonl --advanced --category article --batch-size 128
+ptgtp entrada_txt datasets/artigos.jsonl --advanced --category article --batch-size 128 --near-duplicates
 ptgtp conversa.txt datasets/chat.jsonl --whatsapp
 ptgtp dados.csv datasets/textos.jsonl --field mensagem
 ptgtp entrada_txt datasets/treino.jsonl --validation-output datasets/validacao.jsonl --validation-fraction 0.2 --seed 42
@@ -68,5 +68,5 @@ A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os 
 
 O mascaramento de e-mails, CPF, telefones e URLs é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos e a avaliação e melhoria do classificador são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação exata ocorre após normalização e mascaramento. Opcionalmente, marque **Remover textos quase idênticos** na aba Preparar dataset: um índice SQLite temporário usa similaridade Jaccard de trigramas de palavras (limiar padrão 0,85), verifica candidatos e ignora textos com menos de 25 palavras ou 20 trigramas distintos. Diferenças em números ou contagens de negações explícitas impedem a correspondência. Os textos originais não são apagados; apenas a primeira versão equivalente é exportada. O relatório separa duplicatas exatas, aproximadas e ocorrências entre partições. A opção é desativada por padrão para preservar variantes intencionais. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; a opção de quase duplicatas compara registros completos, não trechos arbitrários nem paráfrases semânticas. A prioridade é preservar as cópias de treino e excluir equivalentes encontrados na validação. Não garante ausência de vazamento semântico. A tokenização específica de modelos e a avaliação e melhoria do classificador são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
