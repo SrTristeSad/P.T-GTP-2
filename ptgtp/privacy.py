@@ -79,13 +79,14 @@ def redact(text):
             return (match.group("prefix") if field else "") + f"[{label}]" + suffix
         text = pattern.sub(replace, text)
 
+    # URLs inteiras antes de campos: parâmetros podem conter identificadores.
+    apply(URL, "URL")
     # Credenciais e campos explícitos precedem as heurísticas genéricas.
     for label, prefix, value in FIELDS:
         apply(re.compile(f"(?P<prefix>{prefix})(?P<value>{value})", FLAGS), label, field=True)
     apply(CARD, "CARD", field=True, valid=_card_valid)
     apply(NAME, "NAME", field=True)
     apply(ADDRESS, "ADDRESS", field=True)
-    apply(URL, "URL")
     apply(EMAIL, "EMAIL")
     apply(CNPJ_FORMAT, "CNPJ")
     apply(CPF_FORMAT, "CPF")
@@ -98,6 +99,9 @@ def redact(text):
 def has_unresolved_context(text):
     """Sinaliza menções sensíveis que ainda não têm um marcador na mesma frase."""
     for line in re.split(r"[\n;!?]", text):
-        if CONTEXT_CUE.search(line) and not re.search(MASK, line):
-            return True
+        cues = list(CONTEXT_CUE.finditer(line))
+        for i, cue in enumerate(cues):
+            end = cues[i + 1].start() if i + 1 < len(cues) else len(line)
+            if not re.search(MASK, line[cue.end():end]):
+                return True
     return False
