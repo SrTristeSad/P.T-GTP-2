@@ -12,6 +12,7 @@ from .documents import read_document
 from .cleanup import clean_contents
 from .dedup import NearDuplicateIndex
 from .quality import assess, new_summary, accumulate
+from .privacy import redact
 from itertools import islice
 from .library import is_library_record, CATEGORIES
 
@@ -24,28 +25,11 @@ WA_HEADER = re.compile(
 )
 WA_MEDIA = {"<mídia oculta>", "<media omitted>", "imagem omitida", "vídeo omitido",
             "áudio omitido", "mensagem apagada", "this message was deleted"}
-PATTERNS = {
-    "EMAIL": re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
-    "CPF": re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)"),
-    "PHONE": re.compile(r"(?<!\w)(?:\+55[\s-]*)?(?:\(\d{2}\)|\d{2})[\s-]*9?\d{4}[\s-]?\d{4}(?!\w)"),
-    "URL": re.compile(r"https?://[^\s<>]+", re.IGNORECASE),
-}
-
-
 def normalize(text):
     text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
     text = "".join(c for c in text if c in "\n\t\u200c\u200d" or unicodedata.category(c) not in {"Cc", "Cf"})
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
-
-
-def redact(text):
-    counts = {}
-    for label, pattern in PATTERNS.items():
-        text, count = pattern.subn(f"[{label}]", text)
-        if count:
-            counts[label] = count
-    return text, counts
 
 
 def whatsapp_messages(text):
