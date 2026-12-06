@@ -14,6 +14,7 @@ from .core import prepare, ProcessingCancelled, SUPPORTED
 from .library_view import LibraryView
 from .library import CATEGORIES
 from .tokenization import PROFILES
+from .hardware import available_devices, DeviceError
 
 STYLE = """
 QMainWindow, QWidget#root { background: #f2f5fa; color: #17233a; }
@@ -63,6 +64,8 @@ class Worker(QObject):
             self.failed.emit("Já existe um arquivo de saída. Escolha outro nome ou outra pasta.")
         except PermissionError:
             self.failed.emit("Sem permissão para acessar a entrada ou gravar a saída.")
+        except DeviceError as exc:
+            self.failed.emit(str(exc))
         except ValueError:
             self.failed.emit("Entrada ou configuração inválida. Confira os formatos, os campos JSON/CSV, a camada textual do PDF e a quantidade de fontes independentes.")
         except Exception as exc:
@@ -82,6 +85,8 @@ class Window(QMainWindow):
         self.export_profile = 'text'
         self.tokenizer_path = None
         self.max_tokens = 2048
+        self.neural_device = "cpu"
+        self.neural_batch_size = 128
         self.settings = QSettings("P.T-GTP-2", "Studio")
         root = QWidget(objectName="root")
         self.setCentralWidget(root)
@@ -90,6 +95,12 @@ class Window(QMainWindow):
         layout.setSpacing(12)
         layout.addWidget(QLabel("P.T-GTP-2 Studio", objectName="heading"))
         layout.addWidget(QLabel("Prepare dados de treinamento localmente, sem comandos.", objectName="muted"))
+        hardware_row = QHBoxLayout()
+        hardware_row.addStretch()
+        self.hardware_button = QPushButton("Processamento: CPU")
+        self.hardware_button.clicked.connect(self.choose_hardware)
+        hardware_row.addWidget(self.hardware_button)
+        layout.addLayout(hardware_row)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         preparation = QWidget()
@@ -203,7 +214,7 @@ class Window(QMainWindow):
         self.summary.setMaximumHeight(115)
         self.summary.setPlaceholderText("O relatório de processamento aparecerá aqui.")
         bottom_layout.addWidget(self.summary)
-        self.library = LibraryView(self.input_folder, self.add_folder)
+        self.library = LibraryView(self.input_folder, self.add_folder, hardware_options=self.hardware_options)
         self.tabs.addTab(self.library, "Biblioteca de textos")
         self.tabs.addTab(preparation, "Preparar dataset")
 
@@ -240,6 +251,53 @@ class Window(QMainWindow):
     def remove_selected(self):
         for item in self.sources.selectedItems():
             self.sources.takeItem(self.sources.row(item))
+
+    def hardware_options(self):
+        return {"device": self.neural_device, "batch_size": self.neural_batch_size}
+
+    def choose_hardware(self):
+        if self.thread is not None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Dispositivo de processamento")
+        dialog.resize(520, 200)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        devices = QComboBox()
+        try:
+            detected = available_devices()
+        except DeviceError as exc:
+            QMessageBox.warning(self, "PyTorch", str(exc))
+            return
+        for key, label in detected:
+            devices.addItem(label, key)
+        current = devices.findData(self.neural_device)
+        if current < 0:
+            devices.addItem("Dispositivo anterior indisponível — escolha outro", self.neural_device)
+            current = devices.count() - 1
+        devices.setCurrentIndex(current)
+        batch = QSpinBox()
+        batch.setRange(1, 4096)
+        batch.setValue(self.neural_batch_size)
+        form.addRow("Dispositivo neural:", devices)
+        form.addRow("Linhas por lote:", batch)
+        layout.addLayout(form)
+        note = QLabel("CPU recomendada para este modelo pequeno. As GPUs dependem do runtime instalado e dos drivers. O processamento não troca automaticamente de dispositivo.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        def accept():
+            if devices.currentData() not in dict(detected):
+                QMessageBox.warning(dialog, "Dispositivo indisponível", "Selecione um dispositivo detectado.")
+                return
+            dialog.accept()
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.neural_device = devices.currentData()
+            self.neural_batch_size = batch.value()
+            self.hardware_button.setText("Processamento: " + devices.currentText())
 
     def choose_profile(self):
         dialog = QDialog(self)
@@ -324,7 +382,7 @@ class Window(QMainWindow):
                        advanced=self.advanced.isChecked(), category=self.category.currentData(),
                        near_duplicates=self.near_duplicates.isChecked(), quality_report=quality,
                        quality_neural=self.advanced.isChecked(), profile=self.export_profile,
-                       tokenizer_path=self.tokenizer_path, max_tokens=self.max_tokens)
+                       tokenizer_path=self.tokenizer_path, max_tokens=self.max_tokens, **self.hardware_options())
         self.output_file = output
         self.summary.clear()
         self.open_folder.setEnabled(False)
@@ -332,6 +390,7 @@ class Window(QMainWindow):
         self.status.setText("Localizando arquivos...")
         for panel in self.panels:
             panel.setEnabled(False)
+        self.hardware_button.setEnabled(False)
         self.tabs.setTabEnabled(0, False)
         self.start.setEnabled(False)
         self.cancel.setEnabled(True)
@@ -360,6 +419,8 @@ class Window(QMainWindow):
         lines = [f"Arquivos: {report['files']}  |  Registros aceitos: {report['accepted']}",
                  f"Duplicados: {report['duplicates']}  |  Vazios: {report['empty']}",
                  "Mascaramentos: " + (", ".join(f"{k}: {v}" for k, v in report["redactions"].items()) or "nenhum")]
+        if report.get("neural_device"):
+            lines.append("Dispositivo neural: " + report["neural_device"])
         if report.get("profile") == "tokens":
             lines.append(f"Sequências: {sum(report['output_rows'].values())} | Tokens: {sum(report['tokens'].values())}")
             lines.append("Manifesto do tokenizer salvo ao lado do dataset.")
@@ -395,6 +456,7 @@ class Window(QMainWindow):
         self.thread = self.worker = None
         for panel in self.panels:
             panel.setEnabled(True)
+        self.hardware_button.setEnabled(True)
         self.tabs.setTabEnabled(0, True)
         self.start.setEnabled(True)
         self.cancel.setEnabled(False)
