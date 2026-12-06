@@ -129,6 +129,8 @@ class Window(QMainWindow):
         self.whatsapp = QCheckBox("Interpretar TXT externos como exportações do WhatsApp")
         self.advanced = QCheckBox("Limpeza inteligente com PyTorch")
         self.advanced.setChecked(True)
+        self.near_duplicates = QCheckBox("Remover textos quase idênticos")
+        self.near_duplicates.setToolTip("Compara textos longos por similaridade lexical. Desative para preservar versões semelhantes.")
         self.category = QComboBox()
         for key, label in CATEGORIES.items():
             if key != "whatsapp":
@@ -142,7 +144,7 @@ class Window(QMainWindow):
         self.fraction.setEnabled(False)
         self.split.toggled.connect(self.fraction.setEnabled)
         self.field = QLineEdit("text")
-        for control in (self.privacy, self.whatsapp, self.advanced, self.split):
+        for control in (self.privacy, self.whatsapp, self.advanced, self.near_duplicates, self.split):
             right_layout.addWidget(control)
         form = QFormLayout()
         form.addRow("Categoria dos arquivos externos:", self.category)
@@ -254,7 +256,8 @@ class Window(QMainWindow):
         options = dict(field=self.field.text().strip(), whatsapp=self.whatsapp.isChecked(),
                        privacy=self.privacy.isChecked(), validation_output=validation,
                        validation_fraction=self.fraction.value() / 100,
-                       advanced=self.advanced.isChecked(), category=self.category.currentData())
+                       advanced=self.advanced.isChecked(), category=self.category.currentData(),
+                       near_duplicates=self.near_duplicates.isChecked())
         self.output_file = output
         self.summary.clear()
         self.open_folder.setEnabled(False)
@@ -290,6 +293,10 @@ class Window(QMainWindow):
         lines = [f"Arquivos: {report['files']}  |  Registros aceitos: {report['accepted']}",
                  f"Duplicados: {report['duplicates']}  |  Vazios: {report['empty']}",
                  "Mascaramentos: " + (", ".join(f"{k}: {v}" for k, v in report["redactions"].items()) or "nenhum")]
+        if report.get("near_enabled"):
+            lines.append(f"Quase duplicados: {report['near_duplicates']}")
+        if report["cross_split_duplicates"]:
+            lines.append(f"Duplicatas entre treino e validação: {report['cross_split_duplicates']}")
         if report.get("advanced"):
             lines.append("Limpeza: " + (", ".join(f"{k}: {v}" for k, v in report["cleanup"].items()) or "nenhuma ocorrência"))
         if "split" in report:
