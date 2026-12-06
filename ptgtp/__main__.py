@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from .core import prepare
+from .library import CATEGORIES
 
 
 def main():
@@ -15,11 +16,15 @@ def main():
     parser.add_argument("--validation-output", type=Path, help="Arquivo JSONL separado para validação")
     parser.add_argument("--validation-fraction", type=float, default=0.1, help="Fração aproximada de arquivos para validação")
     parser.add_argument("--seed", type=int, default=42, help="Semente da divisão por fonte")
+    parser.add_argument("--advanced", action="store_true", help="Limpeza inteligente com PyTorch")
+    parser.add_argument("--category", choices=[k for k in CATEGORIES if k != "whatsapp"], default="other")
+    parser.add_argument("--batch-size", type=int, default=128)
     args = parser.parse_args()
     try:
         result = prepare(args.input, args.output, field=args.field, whatsapp=args.whatsapp,
                          privacy=not args.keep_personal_data, validation_output=args.validation_output,
-                         validation_fraction=args.validation_fraction, seed=args.seed)
+                         validation_fraction=args.validation_fraction, seed=args.seed,
+                         advanced=args.advanced, category=args.category, batch_size=args.batch_size)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Erro: {type(exc).__name__}. Verifique os caminhos e formatos de entrada.\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
