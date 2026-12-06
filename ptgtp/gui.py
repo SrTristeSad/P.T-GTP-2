@@ -1,17 +1,17 @@
 """Interface desktop do P.T-GTP-2. O processamento ocorre fora da thread gráfica."""
-import json
 import sys
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QUrl
+from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QUrl, QSettings
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 from .core import prepare, ProcessingCancelled, SUPPORTED
+from .library import CATEGORIES, save_text
 
 STYLE = """
 QMainWindow, QWidget#root { background: #f2f5fa; color: #17233a; }
@@ -63,6 +63,65 @@ class Worker(QObject):
             self.finished.emit()
 
 
+class TextDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Adicionar texto à biblioteca")
+        self.resize(680, 570)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.title = QLineEdit()
+        self.category = QComboBox()
+        for key, label in CATEGORIES.items():
+            self.category.addItem(label, key)
+        self.category.setCurrentIndex(self.category.findData("other"))
+        self.origin = QLineEdit()
+        self.origin.setPlaceholderText("Opcional: fonte, autor ou referência")
+        form.addRow("Título:", self.title)
+        form.addRow("O que é este texto?", self.category)
+        form.addRow("Origem:", self.origin)
+        layout.addLayout(form)
+        self.body = QPlainTextEdit()
+        self.body.setPlaceholderText("Cole aqui histórias, conversas, artigos ou outros textos...")
+        layout.addWidget(self.body, 1)
+        load = QPushButton("Carregar TXT ou Markdown")
+        load.clicked.connect(self.load_text)
+        layout.addWidget(load)
+        hint = QLabel("O texto original será salvo na pasta de entrada. A limpeza acontece ao preparar o dataset.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar texto")
+        buttons.accepted.connect(self.validate)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def load_text(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Carregar texto", "", "Texto (*.txt *.md)")
+        if not path:
+            return
+        if self.body.toPlainText().strip() and QMessageBox.question(self, "Substituir texto?", "Substituir o conteúdo atual pelo arquivo?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            body = Path(path).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            QMessageBox.warning(self, "Erro", "Não foi possível ler o arquivo como UTF-8.")
+            return
+        self.body.setPlainText(body)
+        if not self.title.text().strip():
+            self.title.setText(Path(path).stem)
+
+    def validate(self):
+        if not self.title.text().strip() or not self.body.toPlainText().strip():
+            QMessageBox.warning(self, "Dados incompletos", "Informe título e texto.")
+            return
+        self.accept()
+
+    def values(self):
+        return dict(title=self.title.text(), category=self.category.currentData(),
+                    origin=self.origin.text(), text=self.body.toPlainText())
+
+
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -71,6 +130,7 @@ class Window(QMainWindow):
         self.setMinimumSize(760, 570)
         self.thread = self.worker = None
         self.output_file = None
+        self.settings = QSettings("P.T-GTP-2", "Studio")
         root = QWidget(objectName="root")
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
@@ -83,12 +143,29 @@ class Window(QMainWindow):
 
         left, left_layout = self.panel("1  ·  Arquivos de entrada")
         columns.addWidget(left, 1)
-        left_layout.addWidget(QLabel("Selecione arquivos ou pastas. Os originais serão preservados."))
+        left_layout.addWidget(QLabel("Pasta de entrada da biblioteca:"))
+        self.input_folder = QLineEdit()
+        self.input_folder.setReadOnly(True)
+        self.input_folder.setPlaceholderText("Escolha uma pasta de entrada")
+        self.input_folder.setText(self.settings.value("input_folder", "", type=str))
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(self.input_folder, 1)
+        choose_folder = QPushButton("Escolher")
+        choose_folder.clicked.connect(self.add_folder)
+        folder_row.addWidget(choose_folder)
+        clear_folder = QPushButton("Limpar")
+        clear_folder.clicked.connect(self.clear_folder)
+        folder_row.addWidget(clear_folder)
+        left_layout.addLayout(folder_row)
+        add_text = QPushButton("+ Adicionar texto")
+        add_text.clicked.connect(self.add_text)
+        left_layout.addWidget(add_text)
+        left_layout.addWidget(QLabel("Arquivos individuais adicionais (opcional):"))
         self.sources = QListWidget()
         self.sources.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         left_layout.addWidget(self.sources, 1)
         buttons = QHBoxLayout()
-        for label, callback in [("Adicionar arquivos", self.add_files), ("Adicionar pasta", self.add_folder),
+        for label, callback in [("Adicionar arquivos", self.add_files),
                                 ("Remover", self.remove_selected)]:
             button = QPushButton(label)
             button.clicked.connect(callback)
@@ -100,7 +177,7 @@ class Window(QMainWindow):
         columns.addWidget(right, 1)
         self.privacy = QCheckBox("Mascarar CPF, e-mail, telefone e URLs")
         self.privacy.setChecked(True)
-        self.whatsapp = QCheckBox("Interpretar arquivos TXT como conversas do WhatsApp")
+        self.whatsapp = QCheckBox("Interpretar TXT externos como exportações do WhatsApp")
         self.split = QCheckBox("Separar treinamento e validação por fonte")
         self.fraction = QSpinBox()
         self.fraction.setRange(1, 99)
@@ -179,7 +256,30 @@ class Window(QMainWindow):
         self.add_paths(files)
 
     def add_folder(self):
-        self.add_paths([QFileDialog.getExistingDirectory(self, "Selecionar pasta")])
+        folder = QFileDialog.getExistingDirectory(self, "Escolher pasta de entrada", self.input_folder.text())
+        if folder:
+            self.input_folder.setText(folder)
+            self.settings.setValue("input_folder", folder)
+
+    def clear_folder(self):
+        self.input_folder.clear()
+        self.settings.remove("input_folder")
+
+    def add_text(self):
+        if not self.input_folder.text():
+            self.add_folder()
+        if not self.input_folder.text():
+            return
+        dialog = TextDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            save_text(self.input_folder.text(), **dialog.values())
+        except (OSError, ValueError):
+            QMessageBox.warning(self, "Falha", "Não foi possível salvar na pasta de entrada.")
+            return
+        self.status.setText("Texto salvo na biblioteca. Será incluído na próxima preparação.")
+        QMessageBox.information(self, "Texto salvo", "O texto foi adicionado à pasta de entrada.")
 
     def remove_selected(self):
         for item in self.sources.selectedItems():
@@ -196,10 +296,12 @@ class Window(QMainWindow):
     def start_job(self):
         if self.thread is not None:
             return
-        if not self.sources.count() or not self.destination.text() or not self.field.text().strip():
+        if (not self.sources.count() and not self.input_folder.text()) or not self.destination.text() or not self.field.text().strip():
             QMessageBox.warning(self, "Dados incompletos", "Selecione a entrada, a saída e informe o campo textual.")
             return
         sources = [self.sources.item(i).text() for i in range(self.sources.count())]
+        if self.input_folder.text():
+            sources.insert(0, self.input_folder.text())
         output = Path(self.destination.text())
         validation = output.with_name(output.stem + ".validacao.jsonl") if self.split.isChecked() else None
         if output.exists() or (validation and validation.exists()):
