@@ -17,6 +17,8 @@ CATEGORIES = {
 
 
 def save_text(folder, *, title, category, origin="", text, cleaned_records=None):
+    if not folder:
+        raise ValueError("Escolha uma pasta de entrada")
     folder = Path(folder)
     if not folder.is_dir() or folder.is_symlink():
         raise ValueError("Selecione uma pasta de entrada válida")
