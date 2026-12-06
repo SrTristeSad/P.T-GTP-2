@@ -8,10 +8,10 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 from .core import prepare, ProcessingCancelled, SUPPORTED
-from .library import CATEGORIES, save_text
+from .library_view import LibraryView
 
 STYLE = """
 QMainWindow, QWidget#root { background: #f2f5fa; color: #17233a; }
@@ -19,6 +19,12 @@ QFrame#panel { background: white; border: 1px solid #dce3ee; border-radius: 12px
 QLabel#heading { font-size: 26px; font-weight: 700; color: #17233a; }
 QLabel#section { font-size: 15px; font-weight: 700; }
 QLabel#muted { color: #56667f; }
+QLabel#metric { font-size: 26px; font-weight: 700; color: #17233a; }
+QPushButton#filePicker { border: 1px dashed #9caec6; padding: 12px 16px; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { padding: 12px 22px; color: #56667f; background: #f2f5fa; }
+QTabBar::tab:selected { color: #2455b8; background: #e7edf8; border-bottom: 2px solid #2455b8; }
+QComboBox { background: white; color: #17233a; border: 1px solid #c8d3e4; border-radius: 5px; padding: 6px; }
 QPushButton { background: white; color: #233651; border: 1px solid #c8d3e4;
     padding: 8px 13px; border-radius: 6px; }
 QPushButton:hover { background: #e7edf8; }
@@ -63,65 +69,6 @@ class Worker(QObject):
             self.finished.emit()
 
 
-class TextDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Adicionar texto à biblioteca")
-        self.resize(680, 570)
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self.title = QLineEdit()
-        self.category = QComboBox()
-        for key, label in CATEGORIES.items():
-            self.category.addItem(label, key)
-        self.category.setCurrentIndex(self.category.findData("other"))
-        self.origin = QLineEdit()
-        self.origin.setPlaceholderText("Opcional: fonte, autor ou referência")
-        form.addRow("Título:", self.title)
-        form.addRow("O que é este texto?", self.category)
-        form.addRow("Origem:", self.origin)
-        layout.addLayout(form)
-        self.body = QPlainTextEdit()
-        self.body.setPlaceholderText("Cole aqui histórias, conversas, artigos ou outros textos...")
-        layout.addWidget(self.body, 1)
-        load = QPushButton("Carregar TXT ou Markdown")
-        load.clicked.connect(self.load_text)
-        layout.addWidget(load)
-        hint = QLabel("O texto original será salvo na pasta de entrada. A limpeza acontece ao preparar o dataset.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar texto")
-        buttons.accepted.connect(self.validate)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def load_text(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Carregar texto", "", "Texto (*.txt *.md)")
-        if not path:
-            return
-        if self.body.toPlainText().strip() and QMessageBox.question(self, "Substituir texto?", "Substituir o conteúdo atual pelo arquivo?") != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            body = Path(path).read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeError):
-            QMessageBox.warning(self, "Erro", "Não foi possível ler o arquivo como UTF-8.")
-            return
-        self.body.setPlainText(body)
-        if not self.title.text().strip():
-            self.title.setText(Path(path).stem)
-
-    def validate(self):
-        if not self.title.text().strip() or not self.body.toPlainText().strip():
-            QMessageBox.warning(self, "Dados incompletos", "Informe título e texto.")
-            return
-        self.accept()
-
-    def values(self):
-        return dict(title=self.title.text(), category=self.category.currentData(),
-                    origin=self.origin.text(), text=self.body.toPlainText())
-
-
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -138,8 +85,12 @@ class Window(QMainWindow):
         layout.setSpacing(12)
         layout.addWidget(QLabel("P.T-GTP-2 Studio", objectName="heading"))
         layout.addWidget(QLabel("Prepare dados de treinamento localmente, sem comandos.", objectName="muted"))
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        preparation = QWidget()
+        prep_layout = QVBoxLayout(preparation)
         columns = QHBoxLayout()
-        layout.addLayout(columns, 1)
+        prep_layout.addLayout(columns, 1)
 
         left, left_layout = self.panel("1  ·  Arquivos de entrada")
         columns.addWidget(left, 1)
@@ -157,9 +108,6 @@ class Window(QMainWindow):
         clear_folder.clicked.connect(self.clear_folder)
         folder_row.addWidget(clear_folder)
         left_layout.addLayout(folder_row)
-        add_text = QPushButton("+ Adicionar texto")
-        add_text.clicked.connect(self.add_text)
-        left_layout.addWidget(add_text)
         left_layout.addWidget(QLabel("Arquivos individuais adicionais (opcional):"))
         self.sources = QListWidget()
         self.sources.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
@@ -209,7 +157,7 @@ class Window(QMainWindow):
         self.panels = (left, right)
 
         bottom, bottom_layout = self.panel("4  ·  Processamento")
-        layout.addWidget(bottom)
+        prep_layout.addWidget(bottom)
         actions = QHBoxLayout()
         self.start = QPushButton("Preparar dataset", objectName="primary")
         self.start.clicked.connect(self.start_job)
@@ -234,6 +182,9 @@ class Window(QMainWindow):
         self.summary.setMaximumHeight(115)
         self.summary.setPlaceholderText("O relatório de processamento aparecerá aqui.")
         bottom_layout.addWidget(self.summary)
+        self.library = LibraryView(self.input_folder, self.add_folder)
+        self.tabs.addTab(self.library, "Biblioteca de textos")
+        self.tabs.addTab(preparation, "Preparar dataset")
 
     @staticmethod
     def panel(title):
@@ -264,22 +215,6 @@ class Window(QMainWindow):
     def clear_folder(self):
         self.input_folder.clear()
         self.settings.remove("input_folder")
-
-    def add_text(self):
-        if not self.input_folder.text():
-            self.add_folder()
-        if not self.input_folder.text():
-            return
-        dialog = TextDialog(self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        try:
-            save_text(self.input_folder.text(), **dialog.values())
-        except (OSError, ValueError):
-            QMessageBox.warning(self, "Falha", "Não foi possível salvar na pasta de entrada.")
-            return
-        self.status.setText("Texto salvo na biblioteca. Será incluído na próxima preparação.")
-        QMessageBox.information(self, "Texto salvo", "O texto foi adicionado à pasta de entrada.")
 
     def remove_selected(self):
         for item in self.sources.selectedItems():
@@ -317,6 +252,7 @@ class Window(QMainWindow):
         self.status.setText("Localizando arquivos...")
         for panel in self.panels:
             panel.setEnabled(False)
+        self.tabs.setTabEnabled(0, False)
         self.start.setEnabled(False)
         self.cancel.setEnabled(True)
         self.thread = QThread(self)
@@ -366,6 +302,7 @@ class Window(QMainWindow):
         self.thread = self.worker = None
         for panel in self.panels:
             panel.setEnabled(True)
+        self.tabs.setTabEnabled(0, True)
         self.start.setEnabled(True)
         self.cancel.setEnabled(False)
 
