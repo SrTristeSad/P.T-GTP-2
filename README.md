@@ -34,6 +34,23 @@ Os indicadores incluem possíveis problemas de codificação, excesso de símbol
 
 A CLI aceita `--quality-report datasets/qualidade.jsonl`. O relatório, assim como o dataset, não sobrescreve arquivos existentes e é removido caso a preparação seja cancelada ou falhe.
 
+### Perfis de exportação e tokenização
+
+Na aba **Preparar dataset**, clique no botão de perfil para escolher:
+
+- **JSONL de texto (universal)**: formato padrão, com um campo `text` por registro limpo.
+- **JSONL tokenizado (input_ids)**: selecione o arquivo `tokenizer.json` local do modelo de destino e o limite de tokens por sequência (padrão 2048). A saída contém `input_ids` e `attention_mask` sem padding, sem truncamento e sem inserção automática de tokens especiais. Os registros são divididos em sequências, sem misturar fontes ou partições. Pode haver sequências curtas; o pipeline de treino deve cuidar de BOS/EOS, labels, padding e eventuais limites específicos do modelo.
+
+A tokenização usa a biblioteca Hugging Face Tokenizers e não baixa modelos nem executa código remoto. O arquivo selecionado é excluído da lista de documentos de entrada. GPT-2, Llama, Qwen e outras famílias podem usar o perfil tokenizado se houver um tokenizer.json compatível; não há presets de arquitetura nem suporte direto a arquivos SentencePiece .model isolados.
+
+Um manifesto `<nome>.manifest.json` acompanha a exportação tokenizada, registrando SHA-256 do tokenizer, limite por sequência e contagens de tokens e sequências por partição. O relatório de qualidade aponta o intervalo de linhas exportadas por registro. Manifestos existentes não são sobrescritos; falhas e cancelamentos removem saídas parciais criadas pela execução. Os IDs dependem do tokenizer escolhido e não são intercambiáveis entre vocabulários.
+
+Para uso programático, instale o extra `.[tokenization]`. Exemplo:
+
+```sh
+ptgtp entrada_txt datasets/treino.jsonl --profile tokens --tokenizer modelo/tokenizer.json --max-tokens 1024
+```
+
 ### Windows sem terminal
 
 Acesse a aba Actions do repositório, workflow **Desktop Windows**, e baixe o artefato PT-GTP-2-Studio-Windows de uma execução bem-sucedida. Extraia o ZIP completo e abra P.T-GTP-2-Studio.exe. Mantenha os arquivos auxiliares junto ao executável. A compilação ainda precisa ser validada; o executável não é assinado digitalmente.
@@ -76,11 +93,11 @@ ptgtp entrada_txt datasets/treino.jsonl --validation-output datasets/validacao.j
 python -m unittest discover -s tests -v
 ```
 
-TXT, Markdown, JSON, JSONL, CSV e HTML em UTF-8; PDF e DOCX com o extra documents. O HTML não executa scripts nem carrega recursos externos. PDF digitalizado sem texto requer OCR externo. JSON aceita uma lista ou objeto com campo textual (padrão: text). O modo WhatsApp trata mensagens individuais, não pares de diálogo. O resultado contém registros com campo text e um relatório de contagens no terminal.
+TXT, Markdown, JSON, JSONL, CSV e HTML em UTF-8; PDF e DOCX com o extra documents. O HTML não executa scripts nem carrega recursos externos. PDF digitalizado sem texto requer OCR externo. JSON aceita uma lista ou objeto com campo textual (padrão: text). O modo WhatsApp trata mensagens individuais, não pares de diálogo. O perfil padrão contém registros com campo text; o perfil tokenizado contém input_ids e attention_mask. A CLI exibe um relatório de contagens.
 
 A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os originais não são alterados.
 
 O mascaramento de dados pessoais e credenciais é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação exata ocorre após normalização e mascaramento. Opcionalmente, marque **Remover textos quase idênticos** na aba Preparar dataset: um índice SQLite temporário usa similaridade Jaccard de trigramas de palavras (limiar padrão 0,85), verifica candidatos e ignora textos com menos de 25 palavras ou 20 trigramas distintos. Diferenças em números ou contagens de negações explícitas impedem a correspondência. Os textos originais não são apagados; apenas a primeira versão equivalente é exportada. O relatório separa duplicatas exatas, aproximadas e ocorrências entre partições. A opção é desativada por padrão para preservar variantes intencionais. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; a opção de quase duplicatas compara registros completos, não trechos arbitrários nem paráfrases semânticas. A prioridade é preservar as cópias de treino e excluir equivalentes encontrados na validação. Não garante ausência de vazamento semântico. A tokenização específica de modelos, o reconhecimento neural de entidades e o treinamento e a avaliação de um classificador de qualidade dedicado são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação exata ocorre após normalização e mascaramento. Opcionalmente, marque **Remover textos quase idênticos** na aba Preparar dataset: um índice SQLite temporário usa similaridade Jaccard de trigramas de palavras (limiar padrão 0,85), verifica candidatos e ignora textos com menos de 25 palavras ou 20 trigramas distintos. Diferenças em números ou contagens de negações explícitas impedem a correspondência. Os textos originais não são apagados; apenas a primeira versão equivalente é exportada. O relatório separa duplicatas exatas, aproximadas e ocorrências entre partições. A opção é desativada por padrão para preservar variantes intencionais. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; a opção de quase duplicatas compara registros completos, não trechos arbitrários nem paráfrases semânticas. A prioridade é preservar as cópias de treino e excluir equivalentes encontrados na validação. Não garante ausência de vazamento semântico. O reconhecimento neural de entidades e o treinamento e a avaliação de um classificador de qualidade dedicado são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
