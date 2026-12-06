@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 
 from .documents import read_document
+from .library import is_library_record, CATEGORIES
 
 DOCUMENTS = {".pdf", ".docx", ".html", ".htm"}
 SUPPORTED = {".txt", ".json", ".jsonl", ".csv"} | DOCUMENTS
@@ -59,6 +60,14 @@ def whatsapp_messages(text):
         yield current
 
 
+def read_whatsapp(text):
+    if not any(WA_HEADER.match(line.lstrip("\u200e\u200f")) for line in text.splitlines()):
+        raise ValueError("Nenhum cabeçalho de WhatsApp reconhecido")
+    for message in whatsapp_messages(text):
+        if normalize(message).casefold() not in WA_MEDIA:
+            yield message
+
+
 def _text_field(value, field):
     if isinstance(value, str):
         return value
@@ -76,7 +85,7 @@ def read_records(path, field="text", whatsapp=False):
         if ext == ".txt":
             content = stream.read()
             if whatsapp:
-                yield from whatsapp_messages(content)
+                yield from read_whatsapp(content)
             else:
                 yield content
         elif ext == ".jsonl":
@@ -86,7 +95,16 @@ def read_records(path, field="text", whatsapp=False):
         elif ext == ".json":
             value = json.load(stream)
             for item in value if isinstance(value, list) else [value]:
-                yield _text_field(item, field)
+                if is_library_record(item):
+                    if item.get("category") not in CATEGORIES:
+                        raise ValueError("Categoria da biblioteca inválida")
+                    body = _text_field(item, "text")
+                    if item["category"] == "whatsapp":
+                        yield from read_whatsapp(body)
+                    else:
+                        yield body
+                else:
+                    yield _text_field(item, field)
         elif ext == ".csv":
             for item in csv.DictReader(stream):
                 yield _text_field(item, field)
@@ -165,7 +183,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                     if cancelled and cancelled():
                         raise ProcessingCancelled()
                     text = normalize(raw)
-                    if not text or (whatsapp and text.casefold() in WA_MEDIA):
+                    if not text:
                         report["empty"] += 1
                         continue
                     if privacy:
