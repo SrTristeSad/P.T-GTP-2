@@ -44,7 +44,7 @@ class NeuralPreparationTests(unittest.TestCase):
     def test_explicit_secret(self):
         records, counts = clean_library_text("Minha senha: exemplo-secreto\nOlá!", "dialogue", neural=False)
         self.assertEqual(records, ["Minha senha: [DADO_PRIVADO]\nOlá!"])
-        self.assertEqual(counts["credenciais_ou_dados"], 1)
+        self.assertEqual(counts["DADO_PRIVADO"], 1)
 
     def test_pytorch_batch(self):
         import torch
