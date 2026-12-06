@@ -82,7 +82,7 @@ class LibraryView(QWidget):
         self.filename.setWordWrap(True)
         picker.addWidget(self.filename, 1)
         form.addLayout(picker)
-        self.neural = QCheckBox("Usar análise neural local (recomendado)")
+        self.neural = QCheckBox("Usar análise neural local com PyTorch (CPU)")
         self.neural.setChecked(True)
         self.neural.toggled.connect(self.invalidate_preview)
         form.addWidget(self.neural)
