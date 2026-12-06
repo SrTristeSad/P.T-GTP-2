@@ -9,11 +9,12 @@ import unicodedata
 from pathlib import Path
 
 from .documents import read_document
-from .cleanup import clean_content
+from .cleanup import clean_contents
+from itertools import islice
 from .library import is_library_record, CATEGORIES
 
 DOCUMENTS = {".pdf", ".docx", ".html", ".htm"}
-SUPPORTED = {".txt", ".json", ".jsonl", ".csv"} | DOCUMENTS
+SUPPORTED = {".txt", ".md", ".json", ".jsonl", ".csv"} | DOCUMENTS
 WA_HEADER = re.compile(
     r"^\[?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4},?\s+"
     r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?\]?\s*(?:-\s*)?(.*)$",
@@ -75,18 +76,17 @@ def clean_library_text(text, category, *, neural=True):
         raise ValueError("Categoria inválida")
     raw = read_whatsapp(text) if category == "whatsapp" else [text]
     records, counts = [], {}
-    for value in raw:
-        value = normalize(value)
-        if not value:
-            continue
-        value, contextual = clean_content(value, category, neural=neural)
-        for label, count in contextual.items():
-            counts[label] = counts.get(label, 0) + count
-        value, found = redact(value)
-        for label, count in found.items():
-            counts[label] = counts.get(label, 0) + count
-        if value.strip():
-            records.append(value)
+    iterator = iter(raw)
+    while batch := list(islice(iterator, 32)):
+        items = ((normalize(value), category) for value in batch)
+        for value, contextual in clean_contents(items, neural=neural):
+            for label, count in contextual.items():
+                counts[label] = counts.get(label, 0) + count
+            value, found = redact(value)
+            for label, count in found.items():
+                counts[label] = counts.get(label, 0) + count
+            if value.strip():
+                records.append(value)
     if not records:
         raise ValueError("Nenhum texto útil encontrado")
     return records, counts
@@ -100,46 +100,69 @@ def _text_field(value, field):
     raise ValueError("Registro sem campo textual válido")
 
 
-def read_records(path, field="text", whatsapp=False):
+def _read_categorized(path, field="text", whatsapp=False, category="other"):
+    """Retorna (texto, categoria); None marca registros já limpos."""
     ext = path.suffix.lower()
     if ext in DOCUMENTS:
-        yield from read_document(path)
+        for text in read_document(path):
+            yield text, category
         return
     with path.open(encoding="utf-8-sig") as stream:
-        if ext == ".txt":
+        if ext in {".txt", ".md"}:
             content = stream.read()
-            if whatsapp:
-                yield from read_whatsapp(content)
+            if whatsapp and ext == ".txt":
+                for text in read_whatsapp(content):
+                    yield text, "whatsapp"
             else:
-                yield content
+                yield content, category
         elif ext == ".jsonl":
             for line in stream:
                 if line.strip():
-                    yield _text_field(json.loads(line), field)
+                    yield _text_field(json.loads(line), field), category
         elif ext == ".json":
             value = json.load(stream)
             for item in value if isinstance(value, list) else [value]:
                 if is_library_record(item):
-                    if item.get("category") not in CATEGORIES:
+                    kind = item.get("category")
+                    if kind not in CATEGORIES:
                         raise ValueError("Categoria da biblioteca inválida")
                     if "cleaned_records" in item:
                         records = item["cleaned_records"]
                         if not isinstance(records, list) or not records or not all(isinstance(x, str) and x.strip() for x in records):
                             raise ValueError("Registros limpos inválidos")
-                        yield from records
+                        for text in records:
+                            yield text, None
                         continue
                     body = _text_field(item, "text")
-                    if item["category"] == "whatsapp":
-                        yield from read_whatsapp(body)
+                    if kind == "whatsapp":
+                        for text in read_whatsapp(body):
+                            yield text, kind
                     else:
-                        yield body
+                        yield body, kind
                 else:
-                    yield _text_field(item, field)
+                    yield _text_field(item, field), category
         elif ext == ".csv":
             for item in csv.DictReader(stream):
-                yield _text_field(item, field)
+                yield _text_field(item, field), category
         else:
             raise ValueError("Formato não suportado")
+
+
+def read_records(path, field="text", whatsapp=False):
+    for text, _ in _read_categorized(path, field, whatsapp):
+        yield text
+
+
+def _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel):
+    iterator = iter(_read_categorized(path, field, whatsapp, category))
+    while batch := list(islice(iterator, 32)):
+        check_cancel()
+        normalized = [(normalize(text), kind) for text, kind in batch]
+        if advanced:
+            yield from clean_contents(normalized, privacy=privacy, batch_size=batch_size, check_cancel=check_cancel)
+        else:
+            for text, _ in normalized:
+                yield text, {}
 
 
 def input_files(source):
@@ -161,8 +184,13 @@ class ProcessingCancelled(Exception):
 
 def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
             validation_output=None, validation_fraction=0.1, seed=42,
-            progress=None, cancelled=None):
+            progress=None, cancelled=None, advanced=False, category="other", batch_size=128):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
+    if category not in CATEGORIES or not 1 <= batch_size <= 4096:
+        raise ValueError("Categoria ou lote inválido")
+    def check_cancel():
+        if cancelled and cancelled():
+            raise ProcessingCancelled()
     sources = [Path(source)] if isinstance(source, (str, Path)) else [Path(p) for p in source]
     output = Path(output)
     validation = Path(validation_output) if validation_output is not None else None
@@ -187,7 +215,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
         validation_files = set(shuffled[:count])
 
     seen = set()
-    report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}}
+    report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced}
     if validation is not None:
         report["split"] = {"train": 0, "validation": 0,
                            "train_files": len(files) - len(validation_files),
@@ -209,10 +237,10 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                     progress(index, len(files))
                 is_validation = path in validation_files
                 target = validation if is_validation else output
-                for raw in read_records(path, field, whatsapp):
-                    if cancelled and cancelled():
-                        raise ProcessingCancelled()
-                    text = normalize(raw)
+                for text, contextual in _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel):
+                    check_cancel()
+                    for key, count in contextual.items():
+                        report["cleanup"][key] = report["cleanup"].get(key, 0) + count
                     if not text:
                         report["empty"] += 1
                         continue
