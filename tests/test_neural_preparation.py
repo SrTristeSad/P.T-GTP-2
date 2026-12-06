@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from ptgtp.core import clean_library_text
 from ptgtp.neural import load_model, predict, predict_many, torch_model
-from ptgtp.cleanup import clean_content
+from ptgtp.cleanup import clean_content, clean_contents
 
 
 class NeuralPreparationTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class NeuralPreparationTests(unittest.TestCase):
         self.assertEqual(records, [text])
 
     def test_neural_removes_only_document_noise(self):
-        with patch("ptgtp.cleanup.discard_reason", return_value="ruido_neural"):
+        with patch("ptgtp.cleanup.discard_reasons", side_effect=lambda lines, **kw: ("ruido_neural" for _ in lines)):
             text, counts = clean_content("Clique aqui para receber ofertas especiais.", "article")
             self.assertEqual(text, "")
             self.assertEqual(counts["ruido_neural"], 1)
@@ -36,7 +36,7 @@ class NeuralPreparationTests(unittest.TestCase):
             self.assertNotIn("ruido_neural", counts)
 
     def test_neural_privacy_alert_does_not_delete(self):
-        with patch("ptgtp.cleanup.discard_reason", return_value="privacidade_neural"):
+        with patch("ptgtp.cleanup.discard_reasons", side_effect=lambda lines, **kw: ("privacidade_neural" for _ in lines)):
             text, counts = clean_content("Meu endereço mudou recentemente.", "dialogue")
             self.assertEqual(text, "Meu endereço mudou recentemente.")
             self.assertEqual(counts["alerta_privacidade_neural"], 1)
@@ -59,3 +59,11 @@ class NeuralPreparationTests(unittest.TestCase):
         for text, result in zip(texts, batch):
             for label, probability in predict(text).items():
                 self.assertAlmostEqual(result[label], probability, places=6)
+
+    def test_multiple_records_batch_and_category(self):
+        with patch("ptgtp.cleanup.discard_reasons", side_effect=lambda lines, **kw: ("ruido_neural" for _ in lines)) as classifier:
+            result = list(clean_contents([("Anúncio de ofertas", "article"), ("Anúncio de ofertas", "story"), ("Já limpo", None)]))
+            self.assertEqual(result[0][0], "")
+            self.assertEqual(result[1][0], "Anúncio de ofertas")
+            self.assertEqual(result[2], ("Já limpo", {}))
+            self.assertEqual(classifier.call_count, 1)
