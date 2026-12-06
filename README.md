@@ -12,6 +12,14 @@ Escolha uma pasta de entrada local (o Studio lembra essa configuração). Na aba
 
 Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (inclusive subpastas) e os arquivos adicionais. A categoria WhatsApp aplica o parser automaticamente durante a limpeza; as demais preservam a estrutura textual. A exportação usa a versão limpa quando disponível, sem reaplicar o parser de WhatsApp. A opção de desativar mascaramento na exportação não desfaz o mascaramento já salvo na biblioteca. Para TXT externos, o modo WhatsApp continua opcional. Título, origem e categoria ficam nos originais e não são incluídos no JSONL de treinamento. Os originais podem conter dados pessoais: mantenha a pasta privada e escolha uma saída fora dela.
 
+### Preparação neural local
+
+A biblioteca usa por padrão o classificador MLP de 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros, reaproveitado do ELIZA Studio. O modelo e seus pesos estão incluídos no próprio pacote e não precisam de GPU, PyTorch ou conexão à internet.
+
+Os filtros removem linhas reconhecidas de publicidade, navegação, paginação e parágrafos adjacentes duplicados apenas nas categorias documentais. A classificação neural precisa de um sinal lexical adicional para remover ruído. Ficção, diálogos e documentação técnica não recebem essa remoção. Credenciais explícitas são mascaradas; suspeitas neurais de privacidade sem identificação precisa do trecho geram alertas, não exclusão automática.
+
+A caixa **Usar análise neural local** permite desativar a classificação. O original é mantido; a exportação usa a versão limpa salva na biblioteca. Arquivos externos processados diretamente pela aba de exportação ainda usam os filtros básicos. O classificador não é um LLM, não corrige gramática, não garante anonimização nem possui métricas de precisão validadas neste projeto.
+
 ### Windows sem terminal
 
 Acesse a aba Actions do repositório, workflow **Desktop Windows**, e baixe o artefato PT-GTP-2-Studio-Windows de uma execução bem-sucedida. Extraia o ZIP completo e abra P.T-GTP-2-Studio.exe. Mantenha os arquivos auxiliares junto ao executável. A compilação ainda precisa ser validada; o executável não é assinado digitalmente.
@@ -56,5 +64,5 @@ A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os 
 
 O mascaramento de e-mails, CPF, telefones e URLs é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos, análise neural são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos e a análise neural em lote de arquivos externos são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
