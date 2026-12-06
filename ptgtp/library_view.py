@@ -216,7 +216,7 @@ class LibraryView(QWidget):
         filename, _ = QFileDialog.getOpenFileName(self, "Importar texto", "", "Documentos (*.txt *.md *.html *.htm *.pdf *.docx)")
         if not filename:
             return
-        if self.body.toPlainText().strip() and QMessageBox.question(self, "Substituir conteúdo?", "Substituir o texto atual?") != QMessageBox.StandardButton.Yes:
+        if not self.confirm_discard():
             return
         try:
             path = Path(filename)
