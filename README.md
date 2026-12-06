@@ -14,7 +14,7 @@ Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (i
 
 ### Preparação neural local
 
-A biblioteca usa por padrão o classificador MLP de 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros, reaproveitado do ELIZA Studio. O modelo e seus pesos estão incluídos no próprio pacote e não precisam de GPU, PyTorch ou conexão à internet.
+A biblioteca executa o classificador MLP com PyTorch: 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros. Os pesos iniciais foram preservados da versão anterior e estão incluídos no pacote. A inferência usa CPU, float32, modo de avaliação e inferência sem gradientes. Não requer GPU nem conexão à internet após a instalação. A API predict_many permite inferência em lotes; a limpeza atual ainda avalia linhas individualmente. Não houve novo treinamento.
 
 Os filtros removem linhas reconhecidas de publicidade, navegação, paginação e parágrafos adjacentes duplicados apenas nas categorias documentais. A classificação neural precisa de um sinal lexical adicional para remover ruído. Ficção, diálogos e documentação técnica não recebem essa remoção. Credenciais explícitas são mascaradas; suspeitas neurais de privacidade sem identificação precisa do trecho geram alertas, não exclusão automática.
 
@@ -29,6 +29,7 @@ Acesse a aba Actions do repositório, workflow **Desktop Windows**, e baixe o ar
 Em um ambiente Python 3.10 ou superior, instale o extra desktop uma vez:
 
 ```sh
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install ".[desktop]"
 ptgtp-studio
 ```
@@ -44,6 +45,8 @@ python -m venv .venv
 # Linux/macOS: source .venv/bin/activate
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install .
+# Opcional: runtime neural para uso programático da biblioteca
+python -m pip install ".[neural]"
 # Opcional: suporte PDF e DOCX
 python -m pip install ".[documents]"
 ```
@@ -64,5 +67,5 @@ A saída não pode existir previamente nem ficar dentro da pasta de entrada. Os 
 
 O mascaramento de e-mails, CPF, telefones e URLs é heurístico e ativado por padrão; não garante anonimização completa (nomes, endereços e outras informações ainda podem aparecer). Revise dados antes de compartilhar ou treinar. Use apenas dados autorizados. Não publique datasets pessoais no Git.
 
-A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos e a análise neural em lote de arquivos externos são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
+A deduplicação é exata após normalização e mascaramento. A divisão opcional usa arquivos-fonte inteiros e uma semente reproduzível; duplicatas exatas são excluídas globalmente, com prioridade para treinamento. A fração é aproximada em número de arquivos, não tokens. Exige pelo menos dois arquivos com dados independentes; não detecta ainda trechos semelhantes em documentos diferentes. A tokenização específica de modelos, o treinamento de um classificador próprio e a análise neural em lote de arquivos externos são etapas futuras. Os scripts históricos permanecem para referência, mas não são recomendados.
 
