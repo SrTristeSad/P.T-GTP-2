@@ -6,6 +6,12 @@ Preparação local de datasets para modelos de linguagem, sem remover pontuaçã
 
 A interface desktop é o modo recomendado de uso. Selecione arquivos ou pastas, configure a limpeza, escolha o destino e clique em **Preparar dataset**. O processamento roda em segundo plano dentro do aplicativo, com progresso por arquivo, cancelamento cooperativo e relatório de resultados. Não há envio dos textos para servidores.
 
+### Biblioteca de textos e pasta de entrada
+
+Escolha uma pasta de entrada local (o Studio lembra essa configuração). Use **+ Adicionar texto** para colar conteúdo ou carregar um TXT/Markdown, informar título, categoria e origem opcional e salvar. Cada texto vira um arquivo independente, sem criar uma pasta por documento. É possível importar arquivos individuais adicionais sem movê-los.
+
+Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (inclusive subpastas) e os arquivos adicionais. A categoria WhatsApp aplica o parser automaticamente aos registros da biblioteca; as demais preservam a estrutura textual. Para TXT externos, o modo WhatsApp continua opcional. Título, origem e categoria ficam nos originais e não são incluídos no JSONL de treinamento. Os originais podem conter dados pessoais: mantenha a pasta privada e escolha uma saída fora dela.
+
 ### Windows sem terminal
 
 Acesse a aba Actions do repositório, workflow **Desktop Windows**, e baixe o artefato PT-GTP-2-Studio-Windows de uma execução bem-sucedida. Extraia o ZIP completo e abra P.T-GTP-2-Studio.exe. Mantenha os arquivos auxiliares junto ao executável. A compilação ainda precisa ser validada; o executável não é assinado digitalmente.
