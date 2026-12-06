@@ -1,0 +1,24 @@
+name: Desktop Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [modernizacao-v2]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[desktop]" "pyinstaller>=6,<7"
+      - run: python -m unittest discover -s tests -v
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: python -m PyInstaller --noconfirm --clean --windowed --name P.T-GTP-2-Studio --collect-all docx --collect-all pypdf Studio.pyw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PT-GTP-2-Studio-Windows
+          path: dist/P.T-GTP-2-Studio/
