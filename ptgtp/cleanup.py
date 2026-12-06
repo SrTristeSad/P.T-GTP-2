@@ -1,7 +1,7 @@
 """Filtros conservadores e classificação neural local, sem paráfrase."""
 import re
 from collections import Counter
-from .neural import discard_reason, load_model
+from .neural import discard_reason, torch_model
 
 NOISE = re.compile(r"^(?:publicidade|advertisement|anúncios?|continua após a publicidade|continue lendo|leia também|inscreva-se na newsletter|aceitar todos os cookies|todos os direitos reservados)[.!:\s]*$", re.I)
 PAGE = re.compile(r"^(?:página|page)\s+\d+(?:\s+(?:de|of)\s+\d+)?$", re.I)
@@ -14,7 +14,7 @@ def clean_content(text, category, *, neural=True, privacy=True):
     counts = Counter()
     documentary = category in {"article", "other", "educational"}
     if neural:
-        load_model()
+        torch_model()
     lines = []
     for line in text.split("\n"):
         if documentary and (NOISE.fullmatch(line) or PAGE.fullmatch(line) or LINK.fullmatch(line)):
