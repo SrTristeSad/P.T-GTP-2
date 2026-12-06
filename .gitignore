@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+entrada_txt/
+saida_pre_process/
+saida_tokenizador/
+datasets/
+*.jsonl
