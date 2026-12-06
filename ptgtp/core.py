@@ -11,6 +11,7 @@ from pathlib import Path
 from .documents import read_document
 from .cleanup import clean_contents
 from .dedup import NearDuplicateIndex
+from .quality import assess, new_summary, accumulate
 from itertools import islice
 from .library import is_library_record, CATEGORIES
 
@@ -186,7 +187,8 @@ class ProcessingCancelled(Exception):
 def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
             validation_output=None, validation_fraction=0.1, seed=42,
             progress=None, cancelled=None, advanced=False, category="other", batch_size=128,
-            near_duplicates=False, similarity_threshold=0.85):
+            near_duplicates=False, similarity_threshold=0.85,
+            quality_report=None, quality_neural=True):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
     if category not in CATEGORIES or not 1 <= batch_size <= 4096:
         raise ValueError("Categoria ou lote inválido")
@@ -197,6 +199,9 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     output = Path(output)
     validation = Path(validation_output) if validation_output is not None else None
     targets = [output] if validation is None else [output, validation]
+    quality_path = Path(quality_report) if quality_report is not None else None
+    if quality_path is not None:
+        targets.append(quality_path)
     if len({p.resolve() for p in targets}) != len(targets):
         raise ValueError("As saídas devem ser diferentes")
     for target in targets:
@@ -219,6 +224,9 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     seen = {}
     report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced, "near_duplicates": 0, "cross_split_duplicates": 0,
               "near_enabled": near_duplicates}
+    if quality_path is not None:
+        report["quality"] = new_summary()
+    partition_rows = {"train": 0, "validation": 0}
     if validation is not None:
         report["split"] = {"train": 0, "validation": 0,
                            "train_files": len(files) - len(validation_files),
@@ -267,6 +275,15 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                                 report["cross_split_duplicates"] += 1
                             continue
                     seen[digest] = partition
+                    partition_rows[partition] += 1
+                    if quality_path is not None:
+                        result = assess(text, neural=quality_neural, batch_size=batch_size, check_cancel=check_cancel)
+                        if contextual.get("alerta_privacidade_neural") and "possivel_dado_privado_neural" not in result["flags"]:
+                            result["flags"].append("possivel_dado_privado_neural")
+                        accumulate(report["quality"], result)
+                        if result["flags"]:
+                            entry = {"type": "review", "partition": partition, "row": partition_rows[partition], **result}
+                            streams[quality_path].write(json.dumps(entry, ensure_ascii=False) + "\n")
                     streams[target].write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
                     report["accepted"] += 1
                     if validation is not None:
@@ -275,6 +292,8 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                 raise ProcessingCancelled()
             if validation is not None and not all(report["split"][key] for key in ("train", "validation")):
                 raise ValueError("Partição vazia após limpeza; use mais fontes independentes")
+            if quality_path is not None:
+                streams[quality_path].write(json.dumps({"type": "summary", "neural": quality_neural, **report["quality"]}, ensure_ascii=False) + "\n")
     except BaseException:
         for target in created:
             target.unlink(missing_ok=True)
