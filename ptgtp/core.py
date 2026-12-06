@@ -68,6 +68,26 @@ def read_whatsapp(text):
             yield message
 
 
+def clean_library_text(text, category):
+    """Prévia e salvamento compartilham a mesma limpeza determinística."""
+    if category not in CATEGORIES:
+        raise ValueError("Categoria inválida")
+    raw = read_whatsapp(text) if category == "whatsapp" else [text]
+    records, counts = [], {}
+    for value in raw:
+        value = normalize(value)
+        if not value:
+            continue
+        value, found = redact(value)
+        for label, count in found.items():
+            counts[label] = counts.get(label, 0) + count
+        if value.strip():
+            records.append(value)
+    if not records:
+        raise ValueError("Nenhum texto útil encontrado")
+    return records, counts
+
+
 def _text_field(value, field):
     if isinstance(value, str):
         return value
@@ -98,6 +118,12 @@ def read_records(path, field="text", whatsapp=False):
                 if is_library_record(item):
                     if item.get("category") not in CATEGORIES:
                         raise ValueError("Categoria da biblioteca inválida")
+                    if "cleaned_records" in item:
+                        records = item["cleaned_records"]
+                        if not isinstance(records, list) or not records or not all(isinstance(x, str) and x.strip() for x in records):
+                            raise ValueError("Registros limpos inválidos")
+                        yield from records
+                        continue
                     body = _text_field(item, "text")
                     if item["category"] == "whatsapp":
                         yield from read_whatsapp(body)
