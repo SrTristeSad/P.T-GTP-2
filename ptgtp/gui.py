@@ -131,6 +131,9 @@ class Window(QMainWindow):
         self.advanced.setChecked(True)
         self.near_duplicates = QCheckBox("Remover textos quase idênticos")
         self.near_duplicates.setToolTip("Compara textos longos por similaridade lexical. Desative para preservar versões semelhantes.")
+        self.quality = QCheckBox("Gerar relatório de qualidade")
+        self.quality.setChecked(True)
+        self.quality.setToolTip("Identifica registros para revisão, sem descartá-los.")
         self.category = QComboBox()
         for key, label in CATEGORIES.items():
             if key != "whatsapp":
@@ -144,7 +147,7 @@ class Window(QMainWindow):
         self.fraction.setEnabled(False)
         self.split.toggled.connect(self.fraction.setEnabled)
         self.field = QLineEdit("text")
-        for control in (self.privacy, self.whatsapp, self.advanced, self.near_duplicates, self.split):
+        for control in (self.privacy, self.whatsapp, self.advanced, self.near_duplicates, self.quality, self.split):
             right_layout.addWidget(control)
         form = QFormLayout()
         form.addRow("Categoria dos arquivos externos:", self.category)
@@ -250,14 +253,16 @@ class Window(QMainWindow):
             sources.insert(0, self.input_folder.text())
         output = Path(self.destination.text())
         validation = output.with_name(output.stem + ".validacao.jsonl") if self.split.isChecked() else None
-        if output.exists() or (validation and validation.exists()):
+        quality = output.with_name(output.stem + ".qualidade.jsonl") if self.quality.isChecked() else None
+        if output.exists() or (validation and validation.exists()) or (quality and quality.exists()):
             QMessageBox.warning(self, "Arquivo existente", "Escolha um novo nome para evitar sobrescrever arquivos.")
             return
         options = dict(field=self.field.text().strip(), whatsapp=self.whatsapp.isChecked(),
                        privacy=self.privacy.isChecked(), validation_output=validation,
                        validation_fraction=self.fraction.value() / 100,
                        advanced=self.advanced.isChecked(), category=self.category.currentData(),
-                       near_duplicates=self.near_duplicates.isChecked())
+                       near_duplicates=self.near_duplicates.isChecked(), quality_report=quality,
+                       quality_neural=self.advanced.isChecked())
         self.output_file = output
         self.summary.clear()
         self.open_folder.setEnabled(False)
@@ -299,6 +304,10 @@ class Window(QMainWindow):
             lines.append(f"Duplicatas entre treino e validação: {report['cross_split_duplicates']}")
         if report.get("advanced"):
             lines.append("Limpeza: " + (", ".join(f"{k}: {v}" for k, v in report["cleanup"].items()) or "nenhuma ocorrência"))
+        if "quality" in report:
+            q = report["quality"]
+            lines.append(f"Qualidade: {q['reviewed']} avaliados | {q['flagged']} com alertas | {q['words']} palavras")
+            lines.append("Relatório de qualidade salvo junto ao dataset (JSONL).")
         if "split" in report:
             lines.append(f"Treino: {report['split']['train']}  |  Validação: {report['split']['validation']}")
         self.summary.setPlainText("\n".join(lines))
