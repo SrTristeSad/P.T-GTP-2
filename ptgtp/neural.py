@@ -81,12 +81,11 @@ def predict(text):
     return next(predict_many([text]))
 
 
-def discard_reason(text):
-    # Evaluate short independent lines, not whole chapters.
-    if not 3<=len(text.split())<=45 or len(text)>400:return None
-    try:p=predict(text)
-    except (OSError,ValueError,KeyError,TypeError) as exc:
-        raise ValueError('Modelo neural indisponível ou inválido.') from exc
+def _eligible(text):
+    return 3 <= len(text.split()) <= 45 and len(text) <= 400
+
+
+def _reason(text, p):
     # Neural removal of noise needs independent lexical corroboration.
     # Private removal needs a first-person disclosure/credential cue.
     if p['noise']>=.90 and re.search(r'\b(?:clique|assine|cadastre|cookies|newsletter|patrocinado|assinantes|notificações|promoções|ofertas|desbloqueie|compartilhe|siga)\b',text,re.I):
@@ -94,3 +93,19 @@ def discard_reason(text):
     if p['private']>=.90 and re.search(r'\b(?:meu|minha|meus|minhas)\b',text,re.I) and re.search(r'\b(?:senha|cpf|rg|pix|token|credencial|endereço|telefone|celular|conta|cartão|passaporte|código)\b',text,re.I):
         return 'privacidade_neural'
     return None
+
+def discard_reasons(texts, batch_size=128):
+    """Retorna um resultado por linha, na ordem original."""
+    from itertools import islice
+    if not 1 <= batch_size <= 4096:
+        raise ValueError("Tamanho de lote inválido")
+    iterator = iter(texts)
+    while batch := list(islice(iterator, batch_size)):
+        eligible = [text for text in batch if _eligible(text)]
+        predictions = iter(predict_many(eligible, batch_size=batch_size)) if eligible else iter(())
+        for text in batch:
+            yield _reason(text, next(predictions)) if _eligible(text) else None
+
+
+def discard_reason(text):
+    return next(discard_reasons([text]))
