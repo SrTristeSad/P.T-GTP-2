@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel,
-    QLineEdit, QComboBox, QPlainTextEdit, QPushButton, QFileDialog,
+    QLineEdit, QComboBox, QCheckBox, QPlainTextEdit, QPushButton, QFileDialog,
     QMessageBox, QScrollArea, QListWidget, QListWidgetItem,
 )
 from .library import CATEGORIES, save_text, list_texts, open_text, delete_text
@@ -82,6 +82,10 @@ class LibraryView(QWidget):
         self.filename.setWordWrap(True)
         picker.addWidget(self.filename, 1)
         form.addLayout(picker)
+        self.neural = QCheckBox("Usar análise neural local (recomendado)")
+        self.neural.setChecked(True)
+        self.neural.toggled.connect(self.invalidate_preview)
+        form.addWidget(self.neural)
         actions = QHBoxLayout()
         preview = QPushButton("Visualizar limpeza")
         preview.clicked.connect(self.preview)
@@ -101,7 +105,7 @@ class LibraryView(QWidget):
         self.preview_text.setMinimumHeight(150)
         self.preview_text.hide()
         form.addWidget(self.preview_text)
-        hint = QLabel("A limpeza preserva a gramática e remove dados pessoais reconhecidos por regras. O original permanece no arquivo local, sem criptografia; não compartilhe a pasta.", objectName="muted")
+        hint = QLabel("A limpeza combina regras e análise neural local. Alertas de privacidade exigem revisão; não garantimos anonimização. O original permanece no arquivo local, sem criptografia; não compartilhe a pasta.", objectName="muted")
         hint.setWordWrap(True)
         form.addWidget(hint)
         layout.addWidget(QLabel("Documentos salvos", objectName="section"))
@@ -242,7 +246,7 @@ class LibraryView(QWidget):
         original = self.body.toPlainText()
         if len(original.encode("utf-8")) > MAX_BYTES:
             raise ValueError("Texto acima de 2 MiB")
-        return clean_library_text(original, self.category.currentData())
+        return clean_library_text(original, self.category.currentData(), neural=self.neural.isChecked())
 
     def preview(self):
         try:
@@ -252,12 +256,12 @@ class LibraryView(QWidget):
             return
         self.preview_text.setPlainText("\n\n".join(records))
         self.preview_text.show()
-        details = ", ".join(f"{k}: {v}" for k, v in counts.items()) or "nenhum dado reconhecido"
-        self.status.setText(f"Prévia: {len(records)} registros · mascaramentos: {details}.")
+        details = ", ".join(f"{k}: {v}" for k, v in counts.items()) or "nenhuma ocorrência reconhecida"
+        self.status.setText(f"Prévia: {len(records)} registros · ocorrências: {details}.")
 
     def save(self):
         try:
-            records, _ = self.cleaned_values()
+            records, counts = self.cleaned_values()
             options = {}
             if self.editing:
                 folder, document_id, revision = self.editing
@@ -271,7 +275,8 @@ class LibraryView(QWidget):
             return
         self.clear()
         self.refresh()
-        self.status.setText("Texto limpo e salvo na biblioteca.")
+        warnings = counts.get("alerta_privacidade_neural", 0)
+        self.status.setText(f"Texto limpo e salvo. {warnings} alerta(s) neural(is) de privacidade; revise antes de exportar." if warnings else "Texto limpo e salvo na biblioteca.")
 
     def clear(self):
         self.editing = None
