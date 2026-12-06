@@ -17,7 +17,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
         env:
           QT_QPA_PLATFORM: offscreen
-      - run: python -m PyInstaller --noconfirm --clean --windowed --name P.T-GTP-2-Studio --collect-all docx --collect-all pypdf Studio.pyw
+      - run: python -m PyInstaller --noconfirm --clean --windowed --name P.T-GTP-2-Studio --collect-data ptgtp --collect-all docx --collect-all pypdf Studio.pyw
       - uses: actions/upload-artifact@v4
         with:
           name: PT-GTP-2-Studio-Windows
