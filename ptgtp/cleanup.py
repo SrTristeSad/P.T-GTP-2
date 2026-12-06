@@ -12,11 +12,11 @@ def _documentary(category):
     return category in {"article", "other", "educational"}
 
 
-def clean_contents(items, *, neural=True, privacy=True, batch_size=128, check_cancel=None):
+def clean_contents(items, *, neural=True, privacy=True, batch_size=128, check_cancel=None, device="cpu"):
     """Limpa um grupo de registros, agrupando linhas curtas de fontes distintas."""
     prepared = []
     if neural:
-        torch_model()
+        torch_model(device)
     for text, category in items:
         if check_cancel:
             check_cancel()
@@ -36,7 +36,7 @@ def clean_contents(items, *, neural=True, privacy=True, batch_size=128, check_ca
     candidates = (line for _, category, lines, _ in prepared
                   if lines is not None and (_documentary(category) or privacy)
                   for line in lines)
-    reasons = iter(discard_reasons(candidates, batch_size=batch_size)) if neural else iter(())
+    reasons = iter(discard_reasons(candidates, batch_size=batch_size, device=device)) if neural else iter(())
     for original, category, lines, counts in prepared:
         if check_cancel:
             check_cancel()
@@ -68,5 +68,5 @@ def clean_contents(items, *, neural=True, privacy=True, batch_size=128, check_ca
         yield cleaned.strip(), dict(counts)
 
 
-def clean_content(text, category, *, neural=True, privacy=True):
-    return next(clean_contents([(text, category)], neural=neural, privacy=privacy))
+def clean_content(text, category, *, neural=True, privacy=True, device="cpu"):
+    return next(clean_contents([(text, category)], neural=neural, privacy=privacy, device=device))
