@@ -13,6 +13,7 @@ from .cleanup import clean_contents
 from .dedup import NearDuplicateIndex
 from .quality import assess, new_summary, accumulate
 from .privacy import redact
+from .hardware import resolve_device
 from .tokenization import LocalTokenizer, PROFILES, export_rows
 from itertools import islice
 from .library import is_library_record, CATEGORIES
@@ -57,7 +58,7 @@ def read_whatsapp(text):
             yield message
 
 
-def clean_library_text(text, category, *, neural=True):
+def clean_library_text(text, category, *, neural=True, device="cpu", batch_size=128):
     """Prévia e salvamento compartilham a mesma limpeza determinística."""
     if category not in CATEGORIES:
         raise ValueError("Categoria inválida")
@@ -66,7 +67,7 @@ def clean_library_text(text, category, *, neural=True):
     iterator = iter(raw)
     while batch := list(islice(iterator, 32)):
         items = ((normalize(value), category) for value in batch)
-        for value, contextual in clean_contents(items, neural=neural):
+        for value, contextual in clean_contents(items, neural=neural, device=device, batch_size=batch_size):
             for label, count in contextual.items():
                 counts[label] = counts.get(label, 0) + count
             value, found = redact(value)
@@ -140,13 +141,13 @@ def read_records(path, field="text", whatsapp=False):
         yield text
 
 
-def _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel):
+def _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel, device):
     iterator = iter(_read_categorized(path, field, whatsapp, category))
     while batch := list(islice(iterator, 32)):
         check_cancel()
         normalized = [(normalize(text), kind) for text, kind in batch]
         if advanced:
-            yield from clean_contents(normalized, privacy=privacy, batch_size=batch_size, check_cancel=check_cancel)
+            yield from clean_contents(normalized, privacy=privacy, batch_size=batch_size, check_cancel=check_cancel, device=device)
         else:
             for text, _ in normalized:
                 yield text, {}
@@ -174,7 +175,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
             progress=None, cancelled=None, advanced=False, category="other", batch_size=128,
             near_duplicates=False, similarity_threshold=0.85,
             quality_report=None, quality_neural=True,
-            profile="text", tokenizer_path=None, max_tokens=2048):
+            profile="text", tokenizer_path=None, max_tokens=2048, device="cpu"):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
     if category not in CATEGORIES or not 1 <= batch_size <= 4096:
         raise ValueError("Categoria ou lote inválido")
@@ -219,6 +220,9 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
         count = max(1, min(len(files) - 1, round(len(files) * validation_fraction)))
         validation_files = set(shuffled[:count])
 
+    neural_enabled = advanced or (quality_path is not None and quality_neural)
+    if neural_enabled:
+        resolve_device(device)
     seen = {}
     report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced, "near_duplicates": 0, "cross_split_duplicates": 0,
               "near_enabled": near_duplicates}
@@ -226,6 +230,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
         report["quality"] = new_summary()
     partition_rows = {"train": 0, "validation": 0}
     report["profile"] = profile
+    report["neural_device"] = device if neural_enabled else None
     report["output_rows"] = partition_rows
     if profile == "tokens":
         report["tokens"] = {"train": 0, "validation": 0}
@@ -252,7 +257,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                     progress(index, len(files))
                 is_validation = path in validation_files
                 target = validation if is_validation else output
-                for text, contextual in _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel):
+                for text, contextual in _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel, device):
                     check_cancel()
                     for key, count in contextual.items():
                         report["cleanup"][key] = report["cleanup"].get(key, 0) + count
