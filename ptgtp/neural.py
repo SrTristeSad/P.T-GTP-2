@@ -1,6 +1,5 @@
-"""MLP local do ELIZA Studio, adaptado para o P.T-GTP-2."""
+"""Classificador neural P.T-GTP-2, executado com PyTorch."""
 import json
-import math
 import re
 import unicodedata
 from functools import lru_cache
@@ -34,13 +33,53 @@ def load_model():
     if any(len(r)!=DIM for r in m['w1']) or any(len(r)!=HIDDEN for r in m['w2']):raise ValueError('Dimensões inválidas.')
     return m
 
-def predict(text, model=None):
-    m=load_model() if model is None else model
-    ids=features(text)
-    h=[math.tanh(b+sum(row[i] for i in ids)) for row,b in zip(m['w1'],m['b1'])]
-    z=[b+sum(a*v for a,v in zip(row,h)) for row,b in zip(m['w2'],m['b2'])]
-    peak=max(z);e=[math.exp(v-peak) for v in z];s=sum(e)
-    return dict(zip(LABELS,(v/s for v in e)))
+@lru_cache(maxsize=1)
+def torch_model():
+    """Importação tardia: o processamento convencional não exige PyTorch."""
+    try:
+        import torch
+        from torch import nn
+    except (ImportError, OSError) as exc:
+        raise ValueError("PyTorch indisponível. Instale o extra neural ou desktop.") from exc
+
+    weights = load_model()
+    model = nn.Sequential(
+        nn.Linear(DIM, HIDDEN),
+        nn.Tanh(),
+        nn.Linear(HIDDEN, len(LABELS)),
+    ).to(device="cpu", dtype=torch.float32)
+    with torch.no_grad():
+        model[0].weight.copy_(torch.tensor(weights["w1"], dtype=torch.float32))
+        model[0].bias.copy_(torch.tensor(weights["b1"], dtype=torch.float32))
+        model[2].weight.copy_(torch.tensor(weights["w2"], dtype=torch.float32))
+        model[2].bias.copy_(torch.tensor(weights["b2"], dtype=torch.float32))
+    model.eval()
+    return model
+
+
+def predict_many(texts, batch_size=128):
+    """Inferência em lotes, com memória limitada pelo tamanho do lote."""
+    from itertools import islice
+
+    if batch_size < 1:
+        raise ValueError("Lote inválido")
+    model = torch_model()
+    import torch
+
+    iterator = iter(texts)
+    while batch := list(islice(iterator, batch_size)):
+        x = torch.zeros((len(batch), DIM), dtype=torch.float32, device="cpu")
+        for row, text in enumerate(batch):
+            x[row, features(text)] = 1.0
+        with torch.inference_mode():
+            probabilities = torch.softmax(model(x), dim=1).tolist()
+        for values in probabilities:
+            yield dict(zip(LABELS, values))
+
+
+def predict(text):
+    return next(predict_many([text]))
+
 
 def discard_reason(text):
     # Evaluate short independent lines, not whole chapters.
