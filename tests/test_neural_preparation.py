@@ -1,0 +1,47 @@
+import unittest
+from unittest.mock import patch
+from ptgtp.core import clean_library_text
+from ptgtp.neural import load_model, predict
+from ptgtp.cleanup import clean_content
+
+
+class NeuralPreparationTests(unittest.TestCase):
+    def test_model_available_and_probabilities(self):
+        model = load_model()
+        self.assertEqual(model["labels"], ["useful", "noise", "private"])
+        probabilities = predict("A menina encontrou um livro.")
+        self.assertAlmostEqual(sum(probabilities.values()), 1.0)
+        self.assertTrue(all(0 <= value <= 1 for value in probabilities.values()))
+
+    def test_document_noise_and_repeated_paragraph(self):
+        paragraph = "Este parágrafo contém uma explicação longa que deve permanecer."
+        source = "Publicidade\n\n" + paragraph + "\n\n" + paragraph
+        records, counts = clean_library_text(source, "article", neural=False)
+        self.assertEqual(records, [paragraph])
+        self.assertEqual(counts["ruido_documental"], 1)
+        self.assertEqual(counts["paragrafos_duplicados"], 1)
+
+    def test_fiction_keeps_dialogue_and_repetition(self):
+        text = "Continue lendo!\n\nEste é um refrão.\n\nEste é um refrão."
+        records, _ = clean_library_text(text, "story", neural=False)
+        self.assertEqual(records, [text])
+
+    def test_neural_removes_only_document_noise(self):
+        with patch("ptgtp.cleanup.discard_reason", return_value="ruido_neural"):
+            text, counts = clean_content("Clique aqui para receber ofertas especiais.", "article")
+            self.assertEqual(text, "")
+            self.assertEqual(counts["ruido_neural"], 1)
+            text, counts = clean_content("Clique aqui para receber ofertas especiais.", "story")
+            self.assertEqual(text, "Clique aqui para receber ofertas especiais.")
+            self.assertNotIn("ruido_neural", counts)
+
+    def test_neural_privacy_alert_does_not_delete(self):
+        with patch("ptgtp.cleanup.discard_reason", return_value="privacidade_neural"):
+            text, counts = clean_content("Meu endereço mudou recentemente.", "dialogue")
+            self.assertEqual(text, "Meu endereço mudou recentemente.")
+            self.assertEqual(counts["alerta_privacidade_neural"], 1)
+
+    def test_explicit_secret(self):
+        records, counts = clean_library_text("Minha senha: exemplo-secreto\nOlá!", "dialogue", neural=False)
+        self.assertEqual(records, ["Minha senha: [DADO_PRIVADO]\nOlá!"])
+        self.assertEqual(counts["credenciais_ou_dados"], 1)
