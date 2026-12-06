@@ -14,9 +14,10 @@ MAX_BYTES = 2 * 1024 * 1024
 
 
 class LibraryView(QWidget):
-    def __init__(self, folder_field, choose_folder):
+    def __init__(self, folder_field, choose_folder, hardware_options=None):
         super().__init__()
         self.folder_field = folder_field
+        self.hardware_options = hardware_options or (lambda: {})
         self.editing = None
         self.entries = []
         outer = QVBoxLayout(self)
@@ -82,7 +83,7 @@ class LibraryView(QWidget):
         self.filename.setWordWrap(True)
         picker.addWidget(self.filename, 1)
         form.addLayout(picker)
-        self.neural = QCheckBox("Usar análise neural local com PyTorch (CPU)")
+        self.neural = QCheckBox("Usar análise neural local com PyTorch")
         self.neural.setChecked(True)
         self.neural.toggled.connect(self.invalidate_preview)
         form.addWidget(self.neural)
@@ -246,7 +247,7 @@ class LibraryView(QWidget):
         original = self.body.toPlainText()
         if len(original.encode("utf-8")) > MAX_BYTES:
             raise ValueError("Texto acima de 2 MiB")
-        return clean_library_text(original, self.category.currentData(), neural=self.neural.isChecked())
+        return clean_library_text(original, self.category.currentData(), neural=self.neural.isChecked(), **self.hardware_options())
 
     def preview(self):
         try:
