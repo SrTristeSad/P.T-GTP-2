@@ -14,7 +14,7 @@ Ao preparar o dataset, o Studio lê os arquivos suportados da pasta escolhida (i
 
 ### Preparação neural local
 
-A biblioteca executa o classificador MLP com PyTorch: 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros. Os pesos iniciais foram preservados da versão anterior e estão incluídos no pacote. A inferência usa CPU, float32, modo de avaliação e inferência sem gradientes. Não requer GPU nem conexão à internet após a instalação. A inferência agrupa até 128 linhas por lote por padrão; o motor de limpeza agrupa até 32 registros por vez dentro de cada arquivo. A opção **Limpeza inteligente com PyTorch** na aba Preparar dataset está ativada por padrão; escolha a categoria dos arquivos externos, enquanto os registros da biblioteca mantêm sua categoria original. Registros já limpos não passam novamente pela classificação contextual. O relatório mostra remoções e alertas; suspeitas de privacidade não são excluídas automaticamente. Não houve novo treinamento.
+A biblioteca executa o classificador MLP com PyTorch: 384 entradas, 24 neurônios ocultos e 3 classes, com 9.315 parâmetros. Os pesos iniciais foram preservados da versão anterior e estão incluídos no pacote. A inferência usa float32, modo de avaliação e inferência sem gradientes. CPU é o padrão; dispositivos GPU podem ser selecionados quando disponíveis. Não requer GPU nem conexão à internet após a instalação. A inferência agrupa até 128 linhas por lote por padrão; o motor de limpeza agrupa até 32 registros por vez dentro de cada arquivo. A opção **Limpeza inteligente com PyTorch** na aba Preparar dataset está ativada por padrão; escolha a categoria dos arquivos externos, enquanto os registros da biblioteca mantêm sua categoria original. Registros já limpos não passam novamente pela classificação contextual. O relatório mostra remoções e alertas; suspeitas de privacidade não são excluídas automaticamente. Não houve novo treinamento.
 
 Os filtros removem linhas reconhecidas de publicidade, navegação, paginação e parágrafos adjacentes duplicados apenas nas categorias documentais. A classificação neural precisa de um sinal lexical adicional para remover ruído. Ficção, diálogos e documentação técnica não recebem essa remoção. Credenciais explícitas são mascaradas pelo detector de privacidade compartilhado; suspeitas neurais de privacidade sem identificação precisa do trecho geram alertas, não exclusão automática.
 
@@ -50,6 +50,14 @@ Para uso programático, instale o extra `.[tokenization]`. Exemplo:
 ```sh
 ptgtp entrada_txt datasets/treino.jsonl --profile tokens --tokenizer modelo/tokenizer.json --max-tokens 1024
 ```
+
+### Dispositivo de processamento
+
+Clique em **Processamento: CPU** no topo da janela para detectar dispositivos disponíveis no PyTorch instalado e selecionar o hardware e o número de linhas por lote (1–4096, padrão 128). A configuração vale para a biblioteca e a preparação do dataset. O runtime é validado com uma operação do próprio modelo antes da primeira inferência. Se o dispositivo escolhido não estiver disponível ou falhar, a operação é interrompida com mensagem de erro; o Studio não seleciona CPU automaticamente. MPS com fallback explícito habilitado no ambiente não é oferecido.
+
+Backends: CPU, CUDA/ROCm (interface cuda), Intel XPU e Apple Metal/MPS. A disponibilidade depende do build do PyTorch, drivers, sistema e hardware compatíveis. Para GPUs, instale o runtime apropriado seguindo as instruções oficiais em https://pytorch.org/get-started/locally/ antes de instalar o extra desktop. Intel XPU não significa suporte universal a toda placa integrada. DirectML não foi integrado. O pacote Windows do workflow continua utilizando PyTorch CPU; não inclui runtimes GPU adicionais.
+
+O classificador é pequeno, portanto a CPU pode ser mais rápida que a GPU devido à transferência dos tensores. A tokenização, leitura de arquivos, extração, regras e SQLite continuam na CPU. Não foram feitos benchmarks de GPU. A seleção controla apenas a inferência neural, não treinamento de modelos. A CLI aceita `--device cuda:0`, `--device xpu:0` ou `--device mps` com `--advanced`.
 
 ### Windows sem terminal
 
