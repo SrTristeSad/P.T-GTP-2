@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 
 from .documents import read_document
+from .cleanup import clean_content
 from .library import is_library_record, CATEGORIES
 
 DOCUMENTS = {".pdf", ".docx", ".html", ".htm"}
@@ -68,7 +69,7 @@ def read_whatsapp(text):
             yield message
 
 
-def clean_library_text(text, category):
+def clean_library_text(text, category, *, neural=True):
     """Prévia e salvamento compartilham a mesma limpeza determinística."""
     if category not in CATEGORIES:
         raise ValueError("Categoria inválida")
@@ -78,6 +79,9 @@ def clean_library_text(text, category):
         value = normalize(value)
         if not value:
             continue
+        value, contextual = clean_content(value, category, neural=neural)
+        for label, count in contextual.items():
+            counts[label] = counts.get(label, 0) + count
         value, found = redact(value)
         for label, count in found.items():
             counts[label] = counts.get(label, 0) + count
