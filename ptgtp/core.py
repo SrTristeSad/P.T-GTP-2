@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .documents import read_document
 from .cleanup import clean_contents
+from .dedup import NearDuplicateIndex
 from itertools import islice
 from .library import is_library_record, CATEGORIES
 
@@ -184,7 +185,8 @@ class ProcessingCancelled(Exception):
 
 def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
             validation_output=None, validation_fraction=0.1, seed=42,
-            progress=None, cancelled=None, advanced=False, category="other", batch_size=128):
+            progress=None, cancelled=None, advanced=False, category="other", batch_size=128,
+            near_duplicates=False, similarity_threshold=0.85):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
     if category not in CATEGORIES or not 1 <= batch_size <= 4096:
         raise ValueError("Categoria ou lote inválido")
@@ -214,8 +216,9 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
         count = max(1, min(len(files) - 1, round(len(files) * validation_fraction)))
         validation_files = set(shuffled[:count])
 
-    seen = set()
-    report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced}
+    seen = {}
+    report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced, "near_duplicates": 0, "cross_split_duplicates": 0,
+              "near_enabled": near_duplicates}
     if validation is not None:
         report["split"] = {"train": 0, "validation": 0,
                            "train_files": len(files) - len(validation_files),
@@ -223,6 +226,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     created = []
     try:
         with ExitStack() as stack:
+            near_index = stack.enter_context(NearDuplicateIndex(similarity_threshold)) if near_duplicates else None
             streams = {}
             for target in targets:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -249,10 +253,20 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                         for key, count in counts.items():
                             report["redactions"][key] = report["redactions"].get(key, 0) + count
                     digest = hashlib.sha256(text.encode("utf-8")).digest()
+                    partition = "validation" if is_validation else "train"
                     if digest in seen:
                         report["duplicates"] += 1
+                        if seen[digest] != partition:
+                            report["cross_split_duplicates"] += 1
                         continue
-                    seen.add(digest)
+                    if near_index is not None:
+                        prior = near_index.check(text, partition, check_cancel)
+                        if prior is not None:
+                            report["near_duplicates"] += 1
+                            if prior != partition:
+                                report["cross_split_duplicates"] += 1
+                            continue
+                    seen[digest] = partition
                     streams[target].write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
                     report["accepted"] += 1
                     if validation is not None:
