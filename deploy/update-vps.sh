@@ -90,6 +90,9 @@ python3 - "$DATA/jobs.sqlite" <<'PY'
 import sqlite3, sys
 from pathlib import Path
 with sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as db:
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_backups'").fetchone():
+        if db.execute("SELECT 1 FROM web_backups WHERE state IN ('queued','running') LIMIT 1").fetchone():
+            raise SystemExit("Existe backup web pendente ou em execução. Aguarde sua conclusão.")
     count = db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
 if count:
     raise SystemExit("Existem tarefas pendentes ou em execução. Atualização cancelada sem interromper o worker.")
