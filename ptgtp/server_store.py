@@ -15,6 +15,10 @@ MAX_SOURCES = 10000
 ID = re.compile(r"[a-f0-9]{32}")
 
 
+class SourceBusy(ValueError):
+    """A source is referenced by a pending or running job."""
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -100,10 +104,25 @@ class Store:
                 break
         return entries
 
+    @contextmanager
+    def editable_source(self, relative):
+        """Serializa edição/exclusão com a admissão de tarefas."""
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            path = self.input_path(relative)
+            canonical = path.relative_to(self.inputs).as_posix()
+            for row in db.execute("SELECT sources FROM jobs WHERE state IN ('queued','running')"):
+                if canonical in json.loads(row["sources"]):
+                    raise SourceBusy("Documento em uso por uma tarefa pendente ou em execução")
+            yield path
+
     def create(self, sources, options):
         job_id = uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            if not sources or len(sources) > MAX_SOURCES:
+                raise ValueError("Quantidade de fontes inválida")
+            sources = sorted({self.input_path(p).relative_to(self.inputs).as_posix() for p in sources})
             pending = db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
             if pending >= 100:
                 raise ValueError("Fila cheia")
