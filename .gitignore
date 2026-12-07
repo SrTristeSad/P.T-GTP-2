@@ -9,3 +9,11 @@ saida_pre_process/
 saida_tokenizador/
 datasets/
 *.jsonl
+
+.ptgtp-server/
+server-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+server.env
