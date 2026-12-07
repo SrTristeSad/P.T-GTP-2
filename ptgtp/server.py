@@ -2,7 +2,6 @@
 import hashlib
 import os
 import secrets
-import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,8 +11,10 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
 from .core import SUPPORTED
-from .library import CATEGORIES, save_text
-from .server_store import Store, MAX_UPLOAD, MAX_SOURCES
+from .library import CATEGORIES
+from .server_store import Store, MAX_UPLOAD, MAX_SOURCES, SourceBusy
+from .server_library import (preview_text, create_document, update_document, remove_document,
+                             page_documents, read_document, RevisionConflict, PreviewBusy)
 from .server_tokenizers import TokenizerRegistry, TOKENIZER_LIMIT
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
@@ -47,6 +48,20 @@ class TextRequest(BaseModel):
     category: str = "other"
     text: str = Field(min_length=1, max_length=2 * 1024 * 1024)
     origin: str = Field(default="", max_length=300)
+    clean: bool = False
+
+
+class PreviewRequest(BaseModel):
+    category: str = "other"
+    text: str = Field(min_length=1, max_length=2 * 1024 * 1024)
+
+
+class EditTextRequest(TextRequest):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class DeleteTextRequest(BaseModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class FolderRequest(BaseModel):
@@ -192,17 +207,64 @@ def create_app(root=None, password=None):
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
+    @app.get("/api/library")
+    def library(folder: str = ".", offset: int = 0):
+        if not 0 <= offset <= 1000000:
+            raise HTTPException(400, "Página inválida")
+        try:
+            return page_documents(store, folder, offset)
+        except (OSError, ValueError):
+            raise HTTPException(400, "Pasta inválida")
+
+    @app.get("/api/library/document")
+    def document(path: str):
+        try:
+            value = read_document(store, path)
+            return {key: value[key] for key in ("title", "category", "origin", "text",
+                                                "cleaned_records", "revision") if key in value}
+        except (OSError, ValueError):
+            raise HTTPException(404, "Documento da biblioteca indisponível")
+
+    @app.post("/api/library/preview", dependencies=[Depends(mutation)])
+    def preview(body: PreviewRequest):
+        try:
+            return preview_text(body.text, body.category)
+        except PreviewBusy:
+            raise HTTPException(429, "Outra prévia em processamento; tente novamente")
+        except ValueError:
+            raise HTTPException(400, "Texto inválido, sem conteúdo útil ou acima do limite")
+
     @app.post("/api/texts", dependencies=[Depends(mutation)], status_code=201)
     def text(body: TextRequest):
         try:
-            parent = store.input_path(body.folder, directory=True)
-            with tempfile.TemporaryDirectory(prefix=".text-", dir=parent) as staging:
-                path = save_text(staging, title=body.title, category=body.category, text=body.text, origin=body.origin)
-                target = parent / path.name
-                os.link(path, target)
-            return {"path": target.relative_to(store.inputs).as_posix()}
+            path = create_document(store, **body.model_dump())
+            return {"path": path}
+        except PreviewBusy:
+            raise HTTPException(429, "Outra prévia em processamento; tente novamente")
         except (OSError, ValueError):
             raise HTTPException(400, "Texto ou pasta inválidos")
+
+    @app.put("/api/library/document", dependencies=[Depends(mutation)])
+    def edit(path: str, body: EditTextRequest):
+        try:
+            revision = update_document(store, path, **body.model_dump(exclude={"folder"}))
+            return {"path": path, "revision": revision}
+        except (SourceBusy, RevisionConflict) as exc:
+            raise HTTPException(409, str(exc))
+        except PreviewBusy:
+            raise HTTPException(429, "Outra prévia em processamento; tente novamente")
+        except (OSError, ValueError):
+            raise HTTPException(400, "Texto ou documento inválido")
+
+    @app.post("/api/library/delete", dependencies=[Depends(mutation)])
+    def delete(path: str, body: DeleteTextRequest):
+        try:
+            remove_document(store, path, body.revision)
+            return {"deleted": True}
+        except (SourceBusy, RevisionConflict) as exc:
+            raise HTTPException(409, str(exc))
+        except (OSError, ValueError):
+            raise HTTPException(400, "Documento inválido")
 
     @app.post("/api/jobs", dependencies=[Depends(mutation)], status_code=202)
     def job(body: JobRequest):
