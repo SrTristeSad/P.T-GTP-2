@@ -307,3 +307,87 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(store.get(job_id)["state"], "failed")
         self.assertFalse(store.output_dir(job_id).exists())
         self.assertTrue((store.inputs / "a.txt").exists())
+
+
+    def test_web_backup_requires_consent_and_auth(self):
+        self.assertEqual(self.client.get("/api/backups").status_code, 401)
+        self.assertEqual(self.client.post("/api/backups", json={"include_credentials": True},
+                                          auth=self.auth).status_code, 403)
+        self.assertEqual(self.client.post("/api/backups", json={"include_credentials": False},
+                                          auth=self.auth, headers=self.headers).status_code, 422)
+
+    def test_web_backup_queue_and_download(self):
+        import io
+        import zipfile
+        from ptgtp.server_backups import BackupManager
+        from ptgtp import backup_data
+        self.assertEqual(self.upload().status_code, 201)
+        response = self.client.post("/api/backups", json={"include_credentials": True},
+                                    auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        identifier = response.json()["id"]
+        store = Store(self.root)
+        manager = BackupManager(store)
+        self.assertTrue(manager.active())
+        self.assertEqual(self.upload("b.txt").status_code, 409)
+        self.assertEqual(self.client.post("/api/jobs", json={"advanced": False},
+                                          auth=self.auth, headers=self.headers).status_code, 409)
+        url = f"/api/backups/{identifier}/download"
+        self.assertEqual(self.client.get(url, auth=self.auth).status_code, 404)
+        self.assertEqual(manager.claim(), identifier)
+        manager.process(identifier)
+        self.assertEqual(manager.get(identifier)["state"], "ready")
+        self.assertFalse(manager.path(identifier, ".request").exists())
+        self.assertFalse(manager.active())
+        self.assertEqual(self.client.get(url).status_code, 401)
+        result = self.client.get(url, auth=self.auth)
+        self.assertEqual(result.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+            self.assertEqual(archive.read("data/inputs/a.txt"), b"Hello!")
+            self.assertIn(self.password.encode(), archive.read("config/server.env"))
+        backup_data.verify_or_extract(manager.path(identifier))
+        stage = self.root / "restore-test"
+        stage.mkdir()
+        backup_data.verify_or_extract(manager.path(identifier), stage)
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(stage / "data/jobs.sqlite")) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='web_backups'").fetchone())
+        self.assertEqual(self.upload("b.txt").status_code, 201)
+        self.assertEqual(self.client.post(f"/api/backups/{identifier}/delete",
+                         auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertFalse(manager.path(identifier).exists())
+        self.assertTrue((store.inputs / "a.txt").exists())
+
+    def test_web_backup_refuses_active_dataset_job_and_can_cancel_queued(self):
+        from ptgtp.server_backups import BackupManager
+        self.assertEqual(self.upload().status_code, 201)
+        job_id = self.new_job()
+        request = {"include_credentials": True}
+        self.assertEqual(self.client.post("/api/backups", json=request,
+            auth=self.auth, headers=self.headers).status_code, 409)
+        store = Store(self.root)
+        store.cancel(job_id)
+        response = self.client.post("/api/backups", json=request,
+                                    auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 202)
+        identifier = response.json()["id"]
+        manager = BackupManager(store)
+        self.assertTrue(manager.path(identifier, ".request").exists())
+        self.assertEqual(self.client.post(f"/api/backups/{identifier}/delete",
+            auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertFalse(manager.path(identifier, ".request").exists())
+        self.assertIsNone(manager.claim())
+        self.assertEqual(self.upload("b.txt").status_code, 201)
+
+    def test_web_backup_recovery_clears_interrupted_request(self):
+        from ptgtp.server_backups import BackupManager
+        manager = BackupManager(Store(self.root))
+        identifier = manager.request(self.password)
+        self.assertEqual(manager.claim(), identifier)
+        manager.path(identifier).write_bytes(b"partial")
+        manager.recover()
+        self.assertEqual(manager.get(identifier)["state"], "failed")
+        self.assertFalse(manager.active())
+        self.assertFalse(manager.path(identifier, ".request").exists())
+        self.assertFalse(manager.path(identifier).exists())
