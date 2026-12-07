@@ -1,13 +1,10 @@
-import importlib.util
 import sqlite3
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("backup_data", Path(__file__).resolve().parents[1] / "deploy" / "backup_data.py")
-backup = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(backup)
+from ptgtp import backup_data as backup
 
 
 class BackupTests(unittest.TestCase):
