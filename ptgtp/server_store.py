@@ -36,6 +36,7 @@ class Store:
                 done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
                 cancel INTEGER NOT NULL DEFAULT 0, report TEXT, error TEXT
             )""")
+            db.execute("CREATE TABLE IF NOT EXISTS worker_devices (id INTEGER PRIMARY KEY CHECK(id=1), devices TEXT NOT NULL, release TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_health (
                 id INTEGER PRIMARY KEY CHECK(id=1), seen REAL NOT NULL,
                 release TEXT NOT NULL, state TEXT NOT NULL
@@ -163,6 +164,20 @@ class Store:
             db.execute("UPDATE jobs SET state=?,report=?,error=? WHERE id=?",
                        (state, json.dumps(report) if report is not None else None, error, job_id))
             return state
+
+    def publish_devices(self, devices):
+        with self.connection() as db:
+            db.execute("INSERT OR REPLACE INTO worker_devices VALUES(1,?,?)",
+                       (json.dumps(devices), os.environ.get("PTGTP_RELEASE", "local")))
+
+    def devices(self):
+        with self.connection() as db:
+            row = db.execute("SELECT devices,release FROM worker_devices WHERE id=1").fetchone()
+        health = self.health()["worker"]
+        if (row and health and health["state"] in {"idle", "working"} and health["age_seconds"] <= 30
+                and row["release"] == health["release"] == os.environ.get("PTGTP_RELEASE", "local")):
+            return json.loads(row["devices"])
+        return [["cpu", "CPU"]]
 
     def heartbeat(self, state):
         if state not in {"idle", "working", "stopped"}:
