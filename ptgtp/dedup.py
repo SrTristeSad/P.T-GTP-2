@@ -33,15 +33,18 @@ class NearDuplicateIndex:
 
     Mantém somente assinaturas, não textos brutos; arquivo temporário removido ao fechar.
     """
-    def __init__(self, threshold=0.85):
+    def __init__(self, threshold=0.85, folder=None):
         if not 0.8 <= threshold <= 1.0:
             raise ValueError("Limiar de similaridade deve estar entre 0,80 e 1")
         self.threshold = threshold
+        self.folder = folder
 
     def __enter__(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="ptgtp-dedup-")
+        self.temp = tempfile.TemporaryDirectory(prefix="ptgtp-dedup-", dir=self.folder)
         try:
             self.db = sqlite3.connect(Path(self.temp.name) / "index.sqlite")
+            self.db.execute("PRAGMA cache_size=-8192")
+            self.db.execute("PRAGMA temp_store=FILE")
             self.db.executescript("""
                 CREATE TABLE docs(id INTEGER PRIMARY KEY, size INTEGER, signature BLOB,
                                   guard BLOB, partition TEXT);
@@ -95,3 +98,37 @@ class NearDuplicateIndex:
                                  (size, b"".join(tokens), guard, partition))
         self.db.executemany("INSERT INTO prefixes VALUES(?,?)", ((token, cursor.lastrowid) for token in prefix))
         return None
+
+
+
+class ExactDuplicateIndex:
+    """Índice global SHA-256 em disco, sem manter um dicionário crescente na RAM."""
+    def __init__(self, folder=None):
+        self.folder = folder
+
+    def __enter__(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="ptgtp-exact-", dir=self.folder)
+        try:
+            self.db = sqlite3.connect(Path(self.temp.name) / "index.sqlite")
+            self.db.execute("PRAGMA cache_size=-8192")
+            self.db.execute("PRAGMA temp_store=FILE")
+            self.db.execute("CREATE TABLE records(digest BLOB PRIMARY KEY, partition TEXT NOT NULL) WITHOUT ROWID")
+        except BaseException:
+            if hasattr(self, "db"):
+                self.db.close()
+            self.temp.cleanup()
+            raise
+        return self
+
+    def __exit__(self, *args):
+        try:
+            self.db.close()
+        finally:
+            self.temp.cleanup()
+
+    def lookup(self, digest):
+        row = self.db.execute("SELECT partition FROM records WHERE digest=?", (digest,)).fetchone()
+        return row[0] if row else None
+
+    def add(self, digest, partition):
+        self.db.execute("INSERT INTO records VALUES(?,?)", (digest, partition))
