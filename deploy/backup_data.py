@@ -122,13 +122,16 @@ def create(root, config, destination):
             add(CONFIG, BytesIO(config_raw))
             with database.open("rb") as stream:
                 add(DATABASE, stream)
+            def fail_walk(exc):
+                raise exc
+
             for area in AREAS:
                 base = root / area
                 if not base.exists() and not base.is_symlink():
                     continue
                 if base.is_symlink() or not base.is_dir():
                     raise ValueError("Área inválida")
-                for current, dirs, names in os.walk(base, followlinks=False):
+                for current, dirs, names in os.walk(base, followlinks=False, onerror=fail_walk):
                     folder = Path(current)
                     dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                     for d in dirs:
