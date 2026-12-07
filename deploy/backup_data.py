@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import zipfile
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 FORMAT = "ptgtp-backup-v1"
@@ -62,7 +63,7 @@ def valid_name(name, directory=False):
 
 
 def check_db(path):
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Banco SQLite inválido")
@@ -76,9 +77,12 @@ def check_db(path):
 def snapshot_database(source, target):
     if source.is_symlink() or not source.is_file():
         raise ValueError("Banco de origem inválido")
-    with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as original:
-        with sqlite3.connect(target) as copied:
+    if shutil.disk_usage(target.parent).free < source.stat().st_size + RESERVE:
+        raise OSError("Espaço insuficiente para copiar SQLite")
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
+        with closing(sqlite3.connect(target)) as copied:
             original.backup(copied)
+            copied.execute("PRAGMA journal_mode=DELETE")
     check_db(target)
 
 
@@ -90,7 +94,8 @@ def create(root, config, destination):
         raise ValueError("Backup deve ficar fora da área de dados")
     if destination.exists() or destination.is_symlink():
         raise FileExistsError("Backup de destino já existe")
-    config_raw = config_bytes(config.read_bytes())
+    with config.open("rb") as stream:
+        config_raw = config_bytes(stream.read(8193))
     manifest = {"format": FORMAT, "files": {}, "directories": []}
     parent = destination.parent
     with tempfile.TemporaryDirectory(prefix=".ptgtp-backup-", dir=parent) as staging:
@@ -233,6 +238,14 @@ def verify_or_extract(source, stage=None):
                     output.close()
         if stage is not None:
             check_db(stage / DATABASE)
+            # Reescrever somente chaves e valores validados; nunca executar o texto do arquivo.
+            config_path = stage / CONFIG
+            config_path.write_bytes(config_bytes(config_path.read_bytes()))
+            with closing(sqlite3.connect(stage / DATABASE)) as db:
+                with db:
+                    for table in ("worker_health", "worker_devices"):
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                            db.execute(f"DELETE FROM {table}")
         return {"files": len(files), "bytes": total}
 
 
