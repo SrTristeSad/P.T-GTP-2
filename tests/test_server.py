@@ -242,3 +242,68 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/library/delete", params={"path":"a.txt"},
             json={"revision":"0"*64}, auth=self.auth, headers=self.headers).status_code, 400)
         self.assertTrue((self.root / "inputs" / "a.txt").exists())
+
+
+    def test_storage_inventory_and_protected_purge(self):
+        self.assertEqual(self.client.get("/api/storage").status_code, 401)
+        self.assertEqual(self.upload().status_code, 201)
+        job_id = self.new_job()
+        url = "/api/results/" + job_id + "/purge"
+        self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 409)
+        store = Store(self.root)
+        job = store.claim()
+        self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 409)
+        process_job(store, job)
+        self.assertEqual(store.get(job_id)["state"], "completed")
+        self.assertFalse(store.scratch_dir(job_id).exists())
+        listing = self.client.get("/api/results", auth=self.auth).json()
+        self.assertEqual(listing["total"], 1)
+        self.assertGreater(listing["items"][0]["artifacts"]["train.jsonl"], 0)
+        stats = self.client.get("/api/storage", auth=self.auth).json()
+        self.assertEqual(stats["areas"]["inputs"]["bytes"], len(b"Hello!"))
+        self.assertGreater(stats["areas"]["outputs"]["bytes"], 0)
+        self.assertEqual(self.client.post(url, auth=self.auth).status_code, 403)
+        self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertEqual(store.get(job_id)["state"], "purged")
+        self.assertEqual(store.get(job_id)["report"]["accepted"], 1)
+        self.assertFalse(store.output_dir(job_id).exists())
+        self.assertTrue((store.inputs / "a.txt").exists())
+        self.assertEqual(self.client.get("/api/results", auth=self.auth).json()["total"], 0)
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}/download/train.jsonl", auth=self.auth).status_code, 404)
+
+    def test_low_disk_rejects_upload_and_admission(self):
+        from unittest.mock import patch
+        from ptgtp.server_storage import LowDiskSpace
+        self.assertEqual(self.upload().status_code, 201)
+        with patch("ptgtp.server.require_space", side_effect=LowDiskSpace("Sem espaço")):
+            self.assertEqual(self.upload("b.txt").status_code, 507)
+        self.assertFalse((self.root / "inputs" / "b.txt").exists())
+        with patch("ptgtp.server_store.require_space", side_effect=LowDiskSpace("Sem espaço")):
+            response = self.client.post("/api/jobs", json={"advanced": False}, auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 507)
+
+    def test_purge_can_retry_after_filesystem_failure(self):
+        from unittest.mock import patch
+        self.assertEqual(self.upload().status_code, 201)
+        job_id = self.new_job()
+        store = Store(self.root)
+        process_job(store, store.claim())
+        url = "/api/results/" + job_id + "/purge"
+        with patch("ptgtp.server_store.shutil.rmtree", side_effect=OSError("test")):
+            self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 503)
+        self.assertEqual(store.get(job_id)["state"], "purging")
+        self.assertEqual(self.client.post(url, auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertEqual(store.get(job_id)["state"], "purged")
+
+    def test_low_disk_during_job_preserves_original(self):
+        from unittest.mock import patch
+        from ptgtp.server_storage import LowDiskSpace
+        self.assertEqual(self.upload().status_code, 201)
+        job_id = self.new_job()
+        store = Store(self.root)
+        with patch("ptgtp.server_worker.require_space", side_effect=LowDiskSpace("Sem espaço")):
+            process_job(store, store.claim())
+        self.assertEqual(store.get(job_id)["state"], "failed")
+        self.assertFalse(store.output_dir(job_id).exists())
+        self.assertTrue((store.inputs / "a.txt").exists())
