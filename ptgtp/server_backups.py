@@ -139,7 +139,7 @@ class BackupManager:
         row = self.get(identifier)
         if row is None:
             raise ValueError("Backup inexistente")
-        if row["state"] not in {"ready", "failed"}:
+        if row["state"] not in {"ready", "failed", "queued"}:
             raise BackupBusy("Backup em preparação")
         self.path(identifier).unlink(missing_ok=True)
         self.path(identifier, ".request").unlink(missing_ok=True)
