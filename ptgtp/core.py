@@ -10,11 +10,12 @@ from pathlib import Path
 
 from .documents import read_document
 from .cleanup import clean_contents
-from .dedup import NearDuplicateIndex
+from .dedup import NearDuplicateIndex, ExactDuplicateIndex
 from .quality import assess, new_summary, accumulate
 from .privacy import redact
 from .hardware import resolve_device
 from .tokenization import LocalTokenizer, PROFILES, export_rows
+from .streaming import bounded_read, bounded_lines, bounded_batches, json_records, DEFAULT_RECORD_LIMIT, DEFAULT_BATCH_CHARS
 from itertools import islice
 from .library import is_library_record, CATEGORIES
 
@@ -34,28 +35,46 @@ def normalize(text):
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def whatsapp_messages(text):
+def _whatsapp_stream(lines, *, require_header=False, check_cancel=None):
     current = None
-    for line in text.splitlines():
+    size = 0
+    recognized = False
+    for line in lines:
+        if check_cancel:
+            check_cancel()
+        line = line.rstrip("\r\n")
         match = WA_HEADER.match(line.lstrip("\u200e\u200f"))
         if match:
+            recognized = True
             if current:
-                yield current
+                yield "\n".join(current)
             payload = match.group(1)
             speaker, separator, body = payload.partition(": ")
-            current = body if separator and speaker else None
+            current = [body] if separator and speaker else None
+            size = len(body)
         elif current is not None:
-            current += "\n" + line
+            current.append(line)
+            size += len(line) + 1
+        if size > DEFAULT_RECORD_LIMIT:
+            raise ValueError("Mensagem excede o limite de caracteres por registro")
     if current:
-        yield current
+        yield "\n".join(current)
+    if require_header and not recognized:
+        raise ValueError("Nenhum cabeçalho de WhatsApp reconhecido")
+
+
+def whatsapp_messages(text):
+    yield from _whatsapp_stream(text.splitlines())
+
+
+def _read_whatsapp_lines(lines, check_cancel=None):
+    for message in _whatsapp_stream(lines, require_header=True, check_cancel=check_cancel):
+        if normalize(message).casefold() not in WA_MEDIA:
+            yield message
 
 
 def read_whatsapp(text):
-    if not any(WA_HEADER.match(line.lstrip("\u200e\u200f")) for line in text.splitlines()):
-        raise ValueError("Nenhum cabeçalho de WhatsApp reconhecido")
-    for message in whatsapp_messages(text):
-        if normalize(message).casefold() not in WA_MEDIA:
-            yield message
+    yield from _read_whatsapp_lines(text.splitlines())
 
 
 def clean_library_text(text, category, *, neural=True, device="cpu", batch_size=128):
@@ -88,7 +107,7 @@ def _text_field(value, field):
     raise ValueError("Registro sem campo textual válido")
 
 
-def _read_categorized(path, field="text", whatsapp=False, category="other"):
+def _read_categorized(path, field="text", whatsapp=False, category="other", check_cancel=None):
     """Retorna (texto, categoria); None marca registros já limpos."""
     ext = path.suffix.lower()
     if ext in DOCUMENTS:
@@ -97,19 +116,21 @@ def _read_categorized(path, field="text", whatsapp=False, category="other"):
         return
     with path.open(encoding="utf-8-sig") as stream:
         if ext in {".txt", ".md"}:
-            content = stream.read()
             if whatsapp and ext == ".txt":
-                for text in read_whatsapp(content):
+                for text in _read_whatsapp_lines(bounded_lines(stream), check_cancel):
                     yield text, "whatsapp"
             else:
-                yield content, category
+                yield bounded_read(stream), category
         elif ext == ".jsonl":
-            for line in stream:
+            for line in bounded_lines(stream):
+                if check_cancel:
+                    check_cancel()
                 if line.strip():
                     yield _text_field(json.loads(line), field), category
         elif ext == ".json":
-            value = json.load(stream)
-            for item in value if isinstance(value, list) else [value]:
+            for item in json_records(stream):
+                if check_cancel:
+                    check_cancel()
                 if is_library_record(item):
                     kind = item.get("category")
                     if kind not in CATEGORIES:
@@ -142,8 +163,8 @@ def read_records(path, field="text", whatsapp=False):
 
 
 def _processed_records(path, field, whatsapp, category, advanced, privacy, batch_size, check_cancel, device):
-    iterator = iter(_read_categorized(path, field, whatsapp, category))
-    while batch := list(islice(iterator, 32)):
+    records = _read_categorized(path, field, whatsapp, category, check_cancel)
+    for batch in bounded_batches(records, check_cancel=check_cancel):
         check_cancel()
         normalized = [(normalize(text), kind) for text, kind in batch]
         if advanced:
@@ -223,13 +244,14 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     neural_enabled = advanced or (quality_path is not None and quality_neural)
     if neural_enabled:
         resolve_device(device)
-    seen = {}
     report = {"files": len(files), "accepted": 0, "duplicates": 0, "empty": 0, "redactions": {}, "cleanup": {}, "advanced": advanced, "near_duplicates": 0, "cross_split_duplicates": 0,
               "near_enabled": near_duplicates}
     if quality_path is not None:
         report["quality"] = new_summary()
     partition_rows = {"train": 0, "validation": 0}
     report["profile"] = profile
+    report["record_limit_chars"] = DEFAULT_RECORD_LIMIT
+    report["batch_target_chars"] = DEFAULT_BATCH_CHARS
     report["neural_device"] = device if neural_enabled else None
     report["output_rows"] = partition_rows
     if profile == "tokens":
@@ -241,6 +263,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     created = []
     try:
         with ExitStack() as stack:
+            exact_index = stack.enter_context(ExactDuplicateIndex())
             near_index = stack.enter_context(NearDuplicateIndex(similarity_threshold)) if near_duplicates else None
             tokenizer = LocalTokenizer(tokenizer_path) if profile == "tokens" else None
             streams = {}
@@ -270,9 +293,10 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                             report["redactions"][key] = report["redactions"].get(key, 0) + count
                     digest = hashlib.sha256(text.encode("utf-8")).digest()
                     partition = "validation" if is_validation else "train"
-                    if digest in seen:
+                    prior_exact = exact_index.lookup(digest)
+                    if prior_exact is not None:
                         report["duplicates"] += 1
-                        if seen[digest] != partition:
+                        if prior_exact != partition:
                             report["cross_split_duplicates"] += 1
                         continue
                     if near_index is not None:
@@ -282,7 +306,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                             if prior != partition:
                                 report["cross_split_duplicates"] += 1
                             continue
-                    seen[digest] = partition
+                    exact_index.add(digest, partition)
                     first_row = partition_rows[partition] + 1
                     for row in export_rows(text, profile, tokenizer, max_tokens):
                         check_cancel()
