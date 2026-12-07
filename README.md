@@ -74,6 +74,16 @@ O perfil padrão continua sendo **JSONL de texto**. Para exportar IDs, escolha *
 
 O cabeçalho do painel indica o último sinal do worker; um sinal atrasado não prova que o processo morreu, especialmente durante extração demorada. A lista de tokenizers usa o prefixo do hash e tamanho; nomes amigáveis e exclusão ainda não estão disponíveis.
 
+### Armazenamento da VPS
+
+O painel **Armazenamento da VPS** exibe espaço total e livre do volume de dados, reserva mínima e tamanho lógico dos arquivos nas áreas inputs, outputs, tokenizers e scratch. A atualização é sob demanda; o inventário tem limites de tempo e quantidade e sinaliza quando a contagem é parcial. O tamanho lógico não corresponde necessariamente ao espaço físico ocupado; backups e releases em /opt/ptgtp não fazem parte das contagens por área. A API também informa espaço livre de volumes separados.
+
+A lista paginada de resultados permite baixar ou excluir os arquivos de tarefas concluídas, inclusive antigas. A exclusão exige confirmação, mantém o histórico e as contagens da tarefa e não remove os documentos originais. Uma exclusão incompleta permanece marcada para nova tentativa. Tarefas pendentes ou em execução não podem ser excluídas. Downloads novos são recusados após o início da exclusão; no Linux, um download já aberto pode terminar antes que o espaço seja efetivamente liberado.
+
+A reserva padrão é 256 MiB. A variável de ambiente PTGTP_MIN_FREE_MIB permite ajustar o limite (32 a 1048576 MiB); configure o mesmo valor nos dois serviços systemd, por exemplo usando systemctl edit ptgtp-api e systemctl edit ptgtp-worker com a seção [Service] e Environment=PTGTP_MIN_FREE_MIB=512. Reinicie os serviços quando não houver tarefas ativas. Não há quota global nem reserva garantida: outros processos, buffers de escrita e operações simultâneas podem consumir o espaço entre verificações.
+
+O servidor verifica espaço antes de aceitar novos documentos, tokenizers e tarefas. O worker aguarda quando o volume de dados, resultados ou temporários fica abaixo do limite; durante uma tarefa verifica o espaço periodicamente nos pontos de cancelamento cooperativo. Se a reserva for atingida durante o processamento, a tarefa falha e tenta remover suas saídas parciais. Os índices temporários são gravados no diretório scratch da tarefa, removidos no encerramento e recuperados na reinicialização do worker sob lock exclusivo. Não remove automaticamente documentos de entrada, datasets concluídos, tokenizers, backups ou releases antigos. Uploads interrompidos abruptamente podem deixar temporários ocultos fora de scratch; revise manualmente com os serviços parados.
+
 ### Execução local (PC ou servidor de teste)
 
 Instale Python 3.10+ e use um ambiente virtual:
@@ -86,7 +96,7 @@ Configure as variáveis PTGTP_DATA_DIR (diretório privado absoluto) e PTGTP_ADM
 
 ### Limites desta versão
 
-Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão geral de arquivos pelo painel ou backups periódicos automáticos. O atualizador cria backup antes da troca de versão. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, atualizador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca web oferece revisão de registros próprios; a importação direta no editor de PDF/DOCX/HTML e a prévia neural assíncrona permanecem pendentes.
+Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão geral de arquivos de entrada pelo painel ou backups periódicos automáticos. O atualizador cria backup antes da troca de versão. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, atualizador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca web oferece revisão de registros próprios; a importação direta no editor de PDF/DOCX/HTML e a prévia neural assíncrona permanecem pendentes.
 
 ## Studio desktop — alternativa opcional
 
