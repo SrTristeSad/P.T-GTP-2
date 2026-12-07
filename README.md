@@ -12,7 +12,7 @@ A partir da raiz do repositório, em uma VPS Linux com Python 3.10+:
 sudo bash deploy/install-vps.sh
 ```
 
-O instalador cria um usuário de serviço dedicado, instala o runtime CPU e o extra server (sem PySide6), configura os serviços ptgtp-api e ptgtp-worker, gera uma senha aleatória e cria o armazenamento privado em /var/lib/ptgtp. A aplicação escuta apenas em 127.0.0.1:8765. Não abre portas públicas, não configura domínio/TLS e não instala Docker. A instalação não é um procedimento de atualização; se já houver serviços instalados, o script solicita atualização manual.
+O instalador cria um usuário de serviço dedicado, instala o runtime CPU e o extra server (sem PySide6), configura os serviços ptgtp-api e ptgtp-worker, gera uma senha aleatória e cria o armazenamento privado em /var/lib/ptgtp. A aplicação escuta apenas em 127.0.0.1:8765. Não abre portas públicas, não configura domínio/TLS e não instala Docker. Para uma instalação existente, use o procedimento de atualização abaixo.
 
 Para primeiro acesso, faça um túnel SSH a partir do seu computador (substitua USUARIO e HOST pelos seus dados):
 
@@ -26,6 +26,28 @@ Abra http://127.0.0.1:8765 no navegador. O usuário é admin. Consulte a senha n
 sudo systemctl status ptgtp-api ptgtp-worker
 sudo journalctl -u ptgtp-api -u ptgtp-worker
 ```
+
+### Atualizar sem perder dados
+
+Obtenha o código da versão desejada e, na raiz do repositório, execute:
+
+```sh
+sudo bash deploy/update-vps.sh
+```
+
+O atualizador prepara um ambiente Python separado em /opt/ptgtp/releases e testa os imports, os assets web e o classificador CPU antes de interromper a instalação atual. Depois interrompe a admissão de novas tarefas, verifica a fila e recusa a atualização caso existam tarefas pendentes ou em execução. Com os serviços parados, cria um backup privado compactado em /opt/ptgtp/backups, contendo documentos, datasets, SQLite e configuração (inclusive senha). Não altere os arquivos por SSH durante o backup.
+
+Os serviços passam a apontar para a nova release por arquivos de configuração systemd. Novas tarefas ficam bloqueadas durante o diagnóstico da atualização. Se a verificação falhar, o script tenta restaurar a configuração anterior dos serviços e reiniciá-los; não restaura automaticamente o banco nem sobrescreve dados. As alterações de esquema desta etapa são aditivas. Releases antigas e backups permanecem em disco: monitore espaço livre e mantenha uma cópia externa protegida. Não existe ainda restauração automática de backups ou rollback após uma atualização já concluída.
+
+O script foi projetado para a instalação padrão Debian/Ubuntu, com runtime CPU. Instalações personalizadas e runtimes GPU exigem revisão manual. Uma interrupção forçada (ex.: queda da VPS) pode deixar o marcador /var/lib/ptgtp/.maintenance e arquivos auxiliares; confirme o estado dos serviços e da atualização antes de removê-lo manualmente.
+
+### Diagnóstico do servidor
+
+```sh
+sudo python3 deploy/check-vps.py
+```
+
+O diagnóstico usa a autenticação local sem mostrar a senha e confirma API, banco, versão e último sinal do worker. Um heartbeat antigo durante uma extração longa não prova que o worker morreu; consulte os logs e o progresso antes de reiniciar. A verificação inicial e a atualização utilizam o mesmo diagnóstico.
 
 ### Como usar
 
@@ -45,7 +67,7 @@ Configure as variáveis PTGTP_DATA_DIR (diretório privado absoluto) e PTGTP_ADM
 
 ### Limites desta versão
 
-Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão pelo painel ou backups automáticos. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca desktop mantém recursos de revisão, seleção de GPU e tokenização que ainda precisam ser expostos no painel web.
+Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão pelo painel ou backups periódicos automáticos. O atualizador cria backup antes da troca de versão. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, atualizador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca desktop mantém recursos de revisão, seleção de GPU e tokenização que ainda precisam ser expostos no painel web.
 
 ## Studio desktop — alternativa opcional
 
