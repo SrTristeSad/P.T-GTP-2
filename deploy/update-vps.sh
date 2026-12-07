@@ -43,16 +43,17 @@ cleanup() {
   set +e
   if [[ "$success" != 1 ]]; then
     if [[ "$switched" == 1 ]]; then
-      systemctl stop "$API" "$WORKER"
+      systemctl stop "$API" "$WORKER" || rc=1
       for kind in api worker; do
         if [[ "$kind" == api ]]; then dir="$API_DROP"; else dir="$WORKER_DROP"; fi
         if [[ -f "$scratch/$kind.conf" ]]; then
-          cp -p "$scratch/$kind.conf" "$dir/$DROP"
+          cp -p "$scratch/$kind.conf" "$dir/$DROP" || rc=1
         else
-          rm -f "$dir/$DROP"
+          rm -f "$dir/$DROP" || rc=1
         fi
       done
-      systemctl daemon-reload
+      systemctl daemon-reload || rc=1
+      systemctl reset-failed "$API" "$WORKER" || true
     fi
     if [[ "$maintenance" == 1 ]]; then rm -f "$DATA/.maintenance"; fi
     if [[ "$worker_paused" == 1 ]]; then systemctl start "$WORKER" || rc=1; fi
@@ -60,7 +61,11 @@ cleanup() {
     echo "Atualização não concluída. Verifique os serviços anteriores e os logs." >&2
     # Preserve a release e o backup para diagnóstico, sem restaurar dados automaticamente.
   fi
-  rm -rf -- "$scratch"
+  if [[ "$success" == 1 ]]; then
+    rm -rf -- "$scratch"
+  else
+    echo "Arquivos auxiliares da atualização preservados em: $scratch" >&2
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
