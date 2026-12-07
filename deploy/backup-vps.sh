@@ -35,6 +35,9 @@ import sqlite3, sys
 from pathlib import Path
 from contextlib import closing
 with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)) as db:
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_backups'").fetchone():
+        if db.execute("SELECT 1 FROM web_backups WHERE state IN ('queued','running') LIMIT 1").fetchone():
+            raise SystemExit("Existe backup web pendente ou em execução. Aguarde sua conclusão.")
     if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]:
         raise SystemExit("Há tarefas ativas. Backup recusado; aguarde a fila terminar.")
 PY
