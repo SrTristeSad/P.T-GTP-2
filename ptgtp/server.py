@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -16,11 +16,12 @@ from .server_store import Store, MAX_UPLOAD, MAX_SOURCES, SourceBusy
 from .server_library import (preview_text, create_document, update_document, remove_document,
                              page_documents, read_document, RevisionConflict, PreviewBusy)
 from .server_tokenizers import TokenizerRegistry, TOKENIZER_LIMIT
+from .server_storage import inventory, require_space, LowDiskSpace, ARTIFACTS
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
 
 ASSETS = Path(__file__).with_name("web")
-DOWNLOADS = {"train.jsonl", "validation.jsonl", "quality.jsonl", "train.manifest.json"}
+DOWNLOADS = set(ARTIFACTS)
 
 
 class JobRequest(BaseModel):
@@ -126,6 +127,28 @@ def create_app(root=None, password=None):
     def css():
         return FileResponse(ASSETS / "studio.css", media_type="text/css")
 
+    @app.get("/api/storage")
+    def storage():
+        return inventory(store.root)
+
+    @app.get("/api/results")
+    def results(offset: int = 0):
+        if not 0 <= offset <= 1000000:
+            raise HTTPException(400, "Página inválida")
+        return store.results(offset)
+
+    @app.post("/api/results/{job_id}/purge", dependencies=[Depends(mutation)])
+    def purge(job_id: str):
+        try:
+            store.purge_result(job_id)
+            return {"deleted": True}
+        except SourceBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError:
+            raise HTTPException(404, "Resultado inexistente")
+        except OSError:
+            raise HTTPException(503, "Exclusão incompleta. Tente novamente.")
+
     @app.get("/api/health")
     def health():
         return store.health()
@@ -146,8 +169,11 @@ def create_app(root=None, password=None):
                 raise HTTPException(413, "Limite de 32 MiB por tokenizer")
             raw.extend(chunk)
         try:
+            require_space(registry.folder, len(raw))
             identifier = await run_in_threadpool(registry.register, bytes(raw))
             return {"id": identifier}
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
         except (OSError, ValueError):
             raise HTTPException(400, "Tokenizer JSON incompatível")
 
@@ -185,6 +211,7 @@ def create_app(root=None, password=None):
             length = request.headers.get("content-length")
             if length and int(length) > MAX_UPLOAD:
                 raise HTTPException(413, "Limite de 64 MiB por arquivo")
+            require_space(parent, int(length) if length else 0)
             target = parent / name
             temporary = parent / f".{uuid4().hex}.upload"
             size = 0
@@ -193,12 +220,15 @@ def create_app(root=None, password=None):
                     size += len(chunk)
                     if size > MAX_UPLOAD:
                         raise HTTPException(413, "Limite de 64 MiB por arquivo")
+                    require_space(parent, len(chunk))
                     stream.write(chunk)
             if not size:
                 raise HTTPException(400, "Arquivo vazio")
             # Publicação atômica sem sobrescrever outro arquivo.
             os.link(temporary, target)
             return {"path": target.relative_to(store.inputs).as_posix(), "bytes": size}
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
         except FileExistsError:
             raise HTTPException(409, "Arquivo já existe")
         except (OSError, ValueError):
@@ -237,16 +267,20 @@ def create_app(root=None, password=None):
     @app.post("/api/texts", dependencies=[Depends(mutation)], status_code=201)
     def text(body: TextRequest):
         try:
+            require_space(store.input_path(body.folder, directory=True), 16 * 1024 * 1024)
             path = create_document(store, **body.model_dump())
             return {"path": path}
         except PreviewBusy:
             raise HTTPException(429, "Outra prévia em processamento; tente novamente")
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
         except (OSError, ValueError):
             raise HTTPException(400, "Texto ou pasta inválidos")
 
     @app.put("/api/library/document", dependencies=[Depends(mutation)])
     def edit(path: str, body: EditTextRequest):
         try:
+            require_space(store.input_path(path).parent, 16 * 1024 * 1024)
             revision = update_document(store, path, **body.model_dump(exclude={"folder"}))
             return {"path": path, "revision": revision}
         except (SourceBusy, RevisionConflict) as exc:
@@ -284,6 +318,8 @@ def create_app(root=None, password=None):
             options = body.model_dump(exclude={"folder", "files"})
             job_id = store.create(sources, options)
             return {"id": job_id, "state": "queued"}
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
         except (OSError, ValueError):
             raise HTTPException(400, "Verifique arquivos, categoria ou capacidade da fila")
 
@@ -313,9 +349,17 @@ def create_app(root=None, password=None):
             path = store.output_dir(job_id) / filename
             if path.is_symlink() or not path.is_file():
                 raise ValueError()
+            stream = path.open("rb")
         except (OSError, ValueError):
             raise HTTPException(404, "Arquivo indisponível")
-        return FileResponse(path, media_type="application/octet-stream", filename=filename)
+        def chunks():
+            with stream:
+                while chunk := stream.read(1024 * 1024):
+                    yield chunk
+        from starlette.background import BackgroundTask
+        return StreamingResponse(chunks(), media_type="application/octet-stream",
+                                 headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+                                 background=BackgroundTask(stream.close))
 
     return app
 
