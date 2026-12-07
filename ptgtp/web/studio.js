@@ -120,11 +120,12 @@ $("prepare").addEventListener("submit",async event=>{
   const button=event.currentTarget.querySelector("button");button.disabled=true;
   try {
     if($("selectedOnly").checked && !selected.size) throw new Error("Marque pelo menos um arquivo.");
+    if($("advanced").checked && (!$("device").value || $("device").selectedOptions[0]?.disabled)) throw new Error("Selecione um dispositivo neural disponível.");
     const result=await post("/api/jobs",{folder,files:$("selectedOnly").checked?[...selected]:[],category:$("category").value,
       advanced:$("advanced").checked,privacy:$("privacy").checked,whatsapp:$("whatsapp").checked,
       near_duplicates:$("near").checked,quality:$("quality").checked,split:$("split").checked,
       validation_fraction:Number($("fraction").value)/100,field:$("field").value,
-      device:$("device").value||"cpu",batch_size:Number($("batchSize").value),profile:$("profile").value,
+      device:$("advanced").checked?$("device").value:"cpu",batch_size:Number($("batchSize").value),profile:$("profile").value,
       tokenizer_id:$("profile").value==="tokens"?$("tokenizer").value:null,max_tokens:Number($("maxTokens").value)});
     message("Tarefa criada: "+result.id);await refreshJobs();
   }catch(error){message(error.message,true);}
@@ -162,7 +163,7 @@ async function refreshJobs() {
       }
       $("jobs").append(card);
     }
-  }catch(error){message(error.message,true);}
+  }catch(error){$("serverStatus").textContent="Servidor: atividade não confirmada";message(error.message,true);}
   finally{polling=false;}
 }
 (async()=>{
