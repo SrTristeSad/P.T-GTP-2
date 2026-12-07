@@ -12,6 +12,9 @@ if [[ ! -d /run/systemd/system ]] || ! command -v apt-get >/dev/null; then
   exit 1
 fi
 
+exec 9>/run/lock/ptgtp-deploy.lock
+flock -n 9 || { echo "Outra instalação/atualização está em andamento." >&2; exit 1; }
+
 SOURCE="$(cd "$(dirname "$0")/.." && pwd)"
 APP=/opt/ptgtp
 DATA=/var/lib/ptgtp
@@ -102,6 +105,7 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now ptgtp-api.service ptgtp-worker.service
+python3 "$SOURCE/deploy/check-vps.py" --wait 45
 systemctl is-active ptgtp-api.service ptgtp-worker.service
 echo "Studio instalado em 127.0.0.1:8765 (não exposto à internet)."
 echo "Usuário: admin. Senha em $CONFIG/server.env (acesso root)."
