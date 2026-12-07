@@ -32,10 +32,13 @@ if [[ -f /etc/systemd/system/ptgtp-api.service || -f /etc/systemd/system/ptgtp-w
   echo "Instalação existente: faça backup dos dados e use o procedimento manual de atualização." >&2
   exit 1
 fi
-python3 -m venv "$APP/venv"
-"$APP/venv/bin/python" -m pip install --upgrade pip
-"$APP/venv/bin/python" -m pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cpu
-"$APP/venv/bin/python" -m pip install "$SOURCE[server]"
+(
+  umask 022
+  python3 -m venv "$APP/venv"
+  "$APP/venv/bin/python" -m pip install --upgrade pip
+  "$APP/venv/bin/python" -m pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cpu
+  "$APP/venv/bin/python" -m pip install "$SOURCE[server]"
+)
 
 if [[ ! -e "$CONFIG/server.env" ]]; then
   python3 - "$CONFIG/server.env" <<'PY'
