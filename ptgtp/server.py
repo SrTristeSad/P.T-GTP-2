@@ -17,6 +17,8 @@ from .server_library import (preview_text, create_document, update_document, rem
                              page_documents, read_document, RevisionConflict, PreviewBusy)
 from .server_tokenizers import TokenizerRegistry, TOKENIZER_LIMIT
 from .server_storage import inventory, require_space, LowDiskSpace, ARTIFACTS
+from .server_backups import BackupManager, BackupBusy
+from filelock import FileLock, Timeout
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
 
@@ -65,6 +67,10 @@ class DeleteTextRequest(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class BackupRequest(BaseModel):
+    include_credentials: Literal[True]
+
+
 class FolderRequest(BaseModel):
     parent: str = Field(default=".", max_length=1024)
     name: str = Field(min_length=1, max_length=100)
@@ -86,6 +92,7 @@ def create_app(root=None, password=None):
         raise RuntimeError("Configure PTGTP_DATA_DIR e PTGTP_ADMIN_PASSWORD (mínimo 24 caracteres ASCII)")
     expected = hashlib.sha256(password.encode()).digest()
     store = Store(root)
+    backups = BackupManager(store)
     registry = TokenizerRegistry(store.root)
     security = HTTPBasic(realm="P.T-GTP-2 Studio")
 
@@ -96,11 +103,23 @@ def create_app(root=None, password=None):
             raise HTTPException(401, "Acesso negado", headers={"WWW-Authenticate": 'Basic realm="P.T-GTP-2 Studio"'})
 
     def mutation(request: Request):
-        if (store.root / ".maintenance").exists():
-            raise HTTPException(503, "Servidor em manutenção")
         # Cabeçalho não simples: um site externo não pode enviá-lo sem preflight CORS.
         if request.headers.get("X-PTGTP-Request") != "1":
             raise HTTPException(403, "Solicitação não autorizada")
+        # O lock acompanha toda a mutação, inclusive o upload e a publicação em disco.
+        lock = FileLock(str(store.root / "mutation.lock"), timeout=0, thread_local=False)
+        try:
+            lock.acquire()
+        except Timeout:
+            raise HTTPException(409, "Outra operação de escrita em andamento")
+        try:
+            if (store.root / ".maintenance").exists():
+                raise HTTPException(503, "Servidor em manutenção")
+            if backups.active():
+                raise HTTPException(409, "Backup em preparação. Aguarde a conclusão.")
+            yield
+        finally:
+            lock.release()
 
     app = FastAPI(title="P.T-GTP-2 Studio", docs_url=None, redoc_url=None,
                   openapi_url=None, dependencies=[Depends(auth)])
@@ -126,6 +145,55 @@ def create_app(root=None, password=None):
     @app.get("/studio.css")
     def css():
         return FileResponse(ASSETS / "studio.css", media_type="text/css")
+
+    @app.get("/api/backups")
+    def list_backups():
+        return {"items": backups.list(), "active": backups.active()}
+
+    @app.post("/api/backups", dependencies=[Depends(mutation)], status_code=202)
+    def create_backup(body: BackupRequest):
+        try:
+            identifier = backups.request(password)
+            return {"id": identifier, "state": "queued"}
+        except BackupBusy as exc:
+            raise HTTPException(409, str(exc))
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
+        except (OSError, ValueError):
+            raise HTTPException(400, "Configuração de backup incompatível ou armazenamento indisponível")
+
+    @app.get("/api/backups/{identifier}/download")
+    def download_backup(identifier: str):
+        try:
+            row = backups.get(identifier)
+            if not row or row["state"] != "ready":
+                raise ValueError()
+            path = backups.path(identifier)
+            if not path.is_file():
+                raise ValueError()
+            stream = path.open("rb")
+        except (OSError, ValueError):
+            raise HTTPException(404, "Backup indisponível")
+        def chunks():
+            with stream:
+                while chunk := stream.read(1024 * 1024):
+                    yield chunk
+        from starlette.background import BackgroundTask
+        return StreamingResponse(chunks(), media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="ptgtp-{identifier}.zip"'},
+                                 background=BackgroundTask(stream.close))
+
+    @app.post("/api/backups/{identifier}/delete", dependencies=[Depends(mutation)])
+    def delete_backup(identifier: str):
+        try:
+            backups.remove(identifier)
+            return {"deleted": True}
+        except BackupBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError:
+            raise HTTPException(404, "Backup inexistente")
+        except OSError:
+            raise HTTPException(503, "Não foi possível excluir o backup")
 
     @app.get("/api/storage")
     def storage():
