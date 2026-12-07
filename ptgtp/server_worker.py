@@ -14,19 +14,24 @@ def process_job(store, job, stop=None):
     job_id = job["id"]
     folder = None
     last_check = 0.0
+    last_heartbeat = 0.0
     cancelled = False
 
     def check_cancel():
-        nonlocal last_check, cancelled
+        nonlocal last_check, last_heartbeat, cancelled
         if stop is not None and stop.is_set():
             return True
         now = time.monotonic()
+        if now - last_heartbeat >= 5:
+            store.heartbeat("working")
+            last_heartbeat = now
         if now - last_check >= 0.25:
             cancelled = store.cancelled(job_id)
             last_check = now
         return cancelled
 
     try:
+        store.heartbeat("working")
         folder = store.output_dir(job_id)
         folder.mkdir(mode=0o700, exist_ok=False)
         sources = [store.input_path(p) for p in json.loads(job["sources"])]
@@ -66,12 +71,21 @@ def run(store, stop):
                 if folder.is_dir():
                     shutil.rmtree(folder)
                 store.finish(job_id, "failed", error="Worker interrompido. Crie uma nova tarefa.")
-            while not stop.is_set():
-                job = store.claim()
-                if job is None:
-                    stop.wait(0.75)
-                else:
-                    process_job(store, job, stop)
+            try:
+                last_idle = 0.0
+                while not stop.is_set():
+                    now = time.monotonic()
+                    if now - last_idle >= 5:
+                        store.heartbeat("idle")
+                        last_idle = now
+                    job = store.claim()
+                    if job is None:
+                        stop.wait(0.75)
+                    else:
+                        process_job(store, job, stop)
+                        last_idle = 0.0
+            finally:
+                store.heartbeat("stopped")
     except Timeout:
         raise SystemExit("Já existe um worker ativo para esta instalação.")
 
