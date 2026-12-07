@@ -196,7 +196,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
             progress=None, cancelled=None, advanced=False, category="other", batch_size=128,
             near_duplicates=False, similarity_threshold=0.85,
             quality_report=None, quality_neural=True,
-            profile="text", tokenizer_path=None, max_tokens=2048, device="cpu"):
+            profile="text", tokenizer_path=None, max_tokens=2048, device="cpu", scratch_dir=None):
     """Escreve JSONL sem sobrescrever; separa arquivos-fonte inteiros quando solicitado."""
     if category not in CATEGORIES or not 1 <= batch_size <= 4096:
         raise ValueError("Categoria ou lote inválido")
@@ -263,8 +263,8 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
     created = []
     try:
         with ExitStack() as stack:
-            exact_index = stack.enter_context(ExactDuplicateIndex())
-            near_index = stack.enter_context(NearDuplicateIndex(similarity_threshold)) if near_duplicates else None
+            exact_index = stack.enter_context(ExactDuplicateIndex(folder=scratch_dir))
+            near_index = stack.enter_context(NearDuplicateIndex(similarity_threshold, folder=scratch_dir)) if near_duplicates else None
             tokenizer = LocalTokenizer(tokenizer_path) if profile == "tokens" else None
             streams = {}
             for target in targets:
