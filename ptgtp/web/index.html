@@ -70,6 +70,16 @@
 <p class="note">Os resultados são armazenados no servidor; baixe-os após a conclusão.</p>
 <div id="jobs"></div>
 </section>
+<section class="panel wide">
+<div class="toolbar"><h2>4. Armazenamento da VPS</h2><button type="button" id="storageRefresh">Atualizar espaço</button></div>
+<p id="diskStatus" role="status" class="note">Carregando armazenamento…</p>
+<progress id="diskUsage" max="100" value="0"></progress>
+<div id="storageAreas" class="storage-areas"></div>
+<h3>Datasets armazenados</h3>
+<p class="note">Exclua resultados que não precisa mais. Os documentos de entrada e o histórico das tarefas são preservados.</p>
+<div id="storedResults"></div>
+<div class="toolbar"><button id="resultsPrev" type="button">Anterior</button><span id="resultsPage" class="note"></span><button id="resultsNext" type="button">Próxima</button></div>
+</section>
 </main>
 </body>
 </html>
