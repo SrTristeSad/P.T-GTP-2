@@ -10,20 +10,30 @@ from .core import prepare, ProcessingCancelled
 from .server_store import Store
 from .server_tokenizers import TokenizerRegistry
 from .hardware import available_devices, DeviceError
+from .server_storage import require_space, LowDiskSpace
 
 
 def process_job(store, job, stop=None):
     job_id = job["id"]
     folder = None
+    scratch = None
+    last_disk_check = 0.0
     last_check = 0.0
     last_heartbeat = 0.0
     cancelled = False
 
     def check_cancel():
-        nonlocal last_check, last_heartbeat, cancelled
+        nonlocal last_check, last_heartbeat, last_disk_check, cancelled
         if stop is not None and stop.is_set():
             return True
         now = time.monotonic()
+        if now - last_disk_check >= 1:
+            require_space(store.root)
+            if folder is not None:
+                require_space(folder)
+            if scratch is not None:
+                require_space(scratch)
+            last_disk_check = now
         if now - last_heartbeat >= 5:
             store.heartbeat("working")
             last_heartbeat = now
@@ -33,10 +43,16 @@ def process_job(store, job, stop=None):
         return cancelled
 
     try:
+        require_space(store.root)
         store.heartbeat("working")
         target = store.output_dir(job_id)
         target.mkdir(mode=0o700, exist_ok=False)
         folder = target
+        work = store.scratch_dir(job_id)
+        work.mkdir(mode=0o700, exist_ok=False)
+        scratch = work
+        require_space(folder)
+        require_space(scratch)
         sources = [store.input_path(p) for p in json.loads(job["sources"])]
         options = json.loads(job["options"])
         tokenizer_id = options.pop("tokenizer_id", None)
@@ -49,7 +65,7 @@ def process_job(store, job, stop=None):
                          validation_output=folder / "validation.jsonl" if split else None,
                          quality_report=folder / "quality.jsonl" if quality else None,
                          progress=lambda done, total: store.progress(job_id, done, total),
-                         cancelled=check_cancel, **options)
+                         cancelled=check_cancel, scratch_dir=scratch, **options)
         if store.cancelled(job_id) or (stop is not None and stop.is_set()):
             raise ProcessingCancelled()
         state = store.finish(job_id, "completed", report=report)
@@ -59,11 +75,18 @@ def process_job(store, job, stop=None):
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
         store.finish(job_id, "cancelled")
+    except LowDiskSpace:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+        store.finish(job_id, "failed", error="Espaço livre insuficiente. Libere armazenamento e crie outra tarefa.")
     except Exception as exc:
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
         # Nunca expor texto original, caminhos internos ou exceções detalhadas no painel.
         store.finish(job_id, "failed", error=f"Falha de preparação ({type(exc).__name__}). Revise arquivos e configuração.")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def run(store, stop):
@@ -75,6 +98,12 @@ def run(store, stop):
                 store.publish_devices(available_devices())
             except DeviceError:
                 store.publish_devices([])
+            # Sob o lock exclusivo, não existe tarefa usando os temporários antigos.
+            for item in store.scratch.iterdir():
+                if item.is_dir() and not item.is_symlink():
+                    from .server_store import ID
+                    if ID.fullmatch(item.name):
+                        shutil.rmtree(item)
             # Não publicar resultados parciais de uma execução interrompida.
             for job_id in store.interrupted():
                 folder = store.output_dir(job_id)
@@ -88,6 +117,13 @@ def run(store, stop):
                     if now - last_idle >= 5:
                         store.heartbeat("idle")
                         last_idle = now
+                    try:
+                        require_space(store.root)
+                        require_space(store.outputs)
+                        require_space(store.scratch)
+                    except LowDiskSpace:
+                        stop.wait(5)
+                        continue
                     job = store.claim()
                     if job is None:
                         stop.wait(0.75)
