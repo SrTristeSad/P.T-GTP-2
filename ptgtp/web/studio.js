@@ -6,7 +6,7 @@ let browsing = false;
 let editor = null, editorDirty = false, editorBusy = false;
 let libraryOffset = 0, libraryData = null, libraryRequest = 0;
 let categoryLabels = {};
-const states = {queued:"Na fila", running:"Processando", completed:"Concluído", failed:"Falhou", cancelled:"Cancelado"};
+const states = {queued:"Na fila", running:"Processando", completed:"Concluído", failed:"Falhou", cancelled:"Cancelado",purging:"Exclusão incompleta",purged:"Resultados excluídos"};
 function message(text, error=false) {
   $("message").textContent = text;
   $("message").classList.toggle("error",error);
@@ -263,6 +263,71 @@ $("prepare").addEventListener("submit",async event=>{
   }catch(error){message(error.message,true);}
   finally {button.disabled=false;}
 });
+let resultOffset=0,resultPage=null,storageBusy=false;
+function bytesLabel(n){
+  if(!Number.isFinite(n))return "—";
+  if(n<1024)return n+" B";
+  let value=n/1024,unit="KiB";
+  for(const next of ["MiB","GiB","TiB"]){if(value<1024)break;value/=1024;unit=next;}
+  return value.toLocaleString("pt-BR",{maximumFractionDigits:1})+" "+unit;
+}
+async function refreshStorage(){
+  try{
+    const data=await api("/api/storage");
+    $("diskUsage").value=data.total_bytes?100*data.used_bytes/data.total_bytes:0;
+    $("diskStatus").textContent=bytesLabel(data.free_bytes)+" livres de "+bytesLabel(data.total_bytes)+" · Reserva: "+bytesLabel(data.reserve_bytes)+(data.low_space?" · Espaço insuficiente":"")+(data.complete?"":" · Inventário parcial");
+    $("diskStatus").classList.toggle("error",data.low_space);
+    $("storageAreas").replaceChildren();
+    for(const [key,label] of Object.entries({inputs:"Documentos",outputs:"Resultados",tokenizers:"Tokenizers",scratch:"Temporários"})){
+      const area=data.areas[key],card=document.createElement("div");card.className="storage-metric";
+      const heading=document.createElement("span");heading.className="note";heading.textContent=label;
+      const size=document.createElement("strong");size.textContent=bytesLabel(area.bytes);
+      const count=document.createElement("span");count.className="note";count.textContent=area.files+" arquivo(s)";
+      card.append(heading,size,count);$("storageAreas").append(card);
+    }
+  }catch(error){$("diskStatus").textContent="Não foi possível medir o armazenamento.";message(error.message,true);}
+}
+async function refreshResults(){
+  if(storageBusy)return;storageBusy=true;
+  try{
+    let data=await api("/api/results?offset="+resultOffset);
+    if(data.offset>0&&data.offset>=data.total){
+      resultOffset=Math.max(0,Math.floor((data.total-1)/data.limit)*data.limit);
+      data=await api("/api/results?offset="+resultOffset);
+    }
+    resultPage=data;$("storedResults").replaceChildren();
+    $("resultsPage").textContent="Página "+(Math.floor(data.offset/data.limit)+1)+" de "+Math.max(1,Math.ceil(data.total/data.limit));
+    $("resultsPrev").disabled=data.offset===0;$("resultsNext").disabled=data.offset+data.limit>=data.total;
+    for(const job of data.items){
+      const row=document.createElement("div");row.className="stored-result";
+      const info=document.createElement("div"),heading=document.createElement("strong");
+      heading.textContent=job.id.slice(0,8)+" · "+job.created+" UTC";
+      const desc=document.createElement("div");desc.className="note";desc.textContent=bytesLabel(Object.values(job.artifacts).reduce((a,b)=>a+b,0))+" · "+(states[job.state]||job.state);
+      info.append(heading,desc);
+      if(job.state==="completed"){
+        const links=document.createElement("div");links.className="downloads";
+        for(const [file,size] of Object.entries(job.artifacts)){
+          const link=document.createElement("a");link.href="/api/jobs/"+job.id+"/download/"+file;link.textContent=file+" ("+bytesLabel(size)+")";links.append(link);
+        }
+        info.append(links);
+      }
+      const remove=document.createElement("button");remove.type="button";remove.textContent=job.state==="purging"?"Repetir exclusão":"Excluir resultados";
+      remove.addEventListener("click",async()=>{
+        if(!confirm("Excluir definitivamente os resultados desta tarefa? Os documentos originais serão preservados."))return;
+        remove.disabled=true;
+        try{await post("/api/results/"+job.id+"/purge",{});message("Resultados excluídos.");}
+        catch(error){message(error.message,true);}
+        finally{remove.disabled=false;await Promise.all([refreshStorage(),refreshResults(),refreshJobs()]);}
+      });
+      row.append(info,remove);$("storedResults").append(row);
+    }
+    if(!data.items.length)$("storedResults").textContent="Nenhum resultado armazenado.";
+  }catch(error){message(error.message,true);}
+  finally{storageBusy=false;}
+}
+$("storageRefresh").addEventListener("click",()=>Promise.all([refreshStorage(),refreshResults()]));
+$("resultsPrev").addEventListener("click",()=>{if(resultPage){resultOffset=Math.max(0,resultOffset-resultPage.limit);refreshResults();}});
+$("resultsNext").addEventListener("click",()=>{if(resultPage&&resultOffset+resultPage.limit<resultPage.total){resultOffset+=resultPage.limit;refreshResults();}});
 let polling=false;
 async function refreshJobs() {
   if(polling)return;
@@ -305,6 +370,6 @@ async function refreshJobs() {
       for(const [key,label] of Object.entries(categories)){const opt=document.createElement("option");opt.value=key;opt.textContent=label;$(id).append(opt);}
       $(id).value="other";
     }
-    await browse();await Promise.all([refreshHardware(),refreshTokenizers()]);await refreshJobs();setInterval(refreshJobs,3000);
+    await browse();await Promise.all([refreshHardware(),refreshTokenizers()]);await refreshJobs();await Promise.all([refreshStorage(),refreshResults()]);setInterval(refreshJobs,3000);
   }catch(error){message(error.message,true);}
 })();
