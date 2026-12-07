@@ -2,6 +2,7 @@
 import hashlib
 import os
 import secrets
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -159,8 +160,11 @@ def create_app(root=None, password=None):
     def text(body: TextRequest):
         try:
             parent = store.input_path(body.folder, directory=True)
-            path = save_text(parent, title=body.title, category=body.category, text=body.text, origin=body.origin)
-            return {"path": path.relative_to(store.inputs).as_posix()}
+            with tempfile.TemporaryDirectory(prefix=".text-", dir=parent) as staging:
+                path = save_text(staging, title=body.title, category=body.category, text=body.text, origin=body.origin)
+                target = parent / path.name
+                os.link(path, target)
+            return {"path": target.relative_to(store.inputs).as_posix()}
         except (OSError, ValueError):
             raise HTTPException(400, "Texto ou pasta inválidos")
 
