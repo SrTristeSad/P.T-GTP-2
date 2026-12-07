@@ -37,9 +37,30 @@ sudo bash deploy/update-vps.sh
 
 O atualizador prepara um ambiente Python separado em /opt/ptgtp/releases e testa os imports, os assets web e o classificador CPU antes de interromper a instalação atual. Depois interrompe a admissão de novas tarefas, verifica a fila e recusa a atualização caso existam tarefas pendentes ou em execução. Com os serviços parados, cria um backup privado compactado em /opt/ptgtp/backups, contendo documentos, datasets, SQLite e configuração (inclusive senha). Não altere os arquivos por SSH durante o backup.
 
-Os serviços passam a apontar para a nova release por arquivos de configuração systemd. Novas tarefas ficam bloqueadas durante o diagnóstico da atualização. Se a verificação falhar, o script tenta restaurar a configuração anterior dos serviços e reiniciá-los; não restaura automaticamente o banco nem sobrescreve dados. As alterações de esquema desta etapa são aditivas. Releases antigas e backups permanecem em disco: monitore espaço livre e mantenha uma cópia externa protegida. Não existe ainda restauração automática de backups ou rollback após uma atualização já concluída.
+Os serviços passam a apontar para a nova release por arquivos de configuração systemd. Novas tarefas ficam bloqueadas durante o diagnóstico da atualização. Se a verificação falhar, o script tenta restaurar a configuração anterior dos serviços e reiniciá-los; não restaura automaticamente o banco nem sobrescreve dados. As alterações de esquema desta etapa são aditivas. Releases antigas e backups permanecem em disco: monitore espaço livre e mantenha uma cópia externa protegida. O backup das novas atualizações usa o formato ZIP portátil descrito abaixo. A restauração exige ação explícita do administrador; não há rollback automático após uma atualização já concluída.
 
 O script foi projetado para a instalação padrão Debian/Ubuntu, com runtime CPU. Instalações personalizadas e runtimes GPU exigem revisão manual. Uma interrupção forçada (ex.: queda da VPS) pode deixar o marcador /var/lib/ptgtp/.maintenance e arquivos auxiliares; confirme o estado dos serviços e da atualização antes de removê-lo manualmente.
+
+### Backup portátil e migração entre VPS
+
+O backup inclui originais, biblioteca, datasets de saída, tokenizers registrados, histórico SQLite e configuração padrão de acesso (inclusive senha). Não inclui temporários, arquivos ocultos, ambientes Python, releases, backups anteriores, certificados, proxy reverso ou configurações personalizadas do systemd. Aguarde a fila terminar antes do backup; tarefas pendentes ou em execução impedem a operação. Os serviços são parados temporariamente e reiniciados ao finalizar.
+
+```sh
+sudo bash deploy/backup-vps.sh /root/ptgtp-backup.zip
+sudo python3 deploy/backup_data.py verify /root/ptgtp-backup.zip
+```
+
+O ZIP contém manifesto SHA-256, tamanhos, diretórios e uma cópia consistente do SQLite (inclusive dados já confirmados em WAL). A verificação confere estrutura, limites e hashes; não é uma assinatura de autenticidade nem criptografia. O arquivo tem permissão 0600 e contém informações privadas. Guarde uma cópia externa protegida, transfira somente por canal seguro e considere criptografia de backup. Nunca restaure um arquivo de origem desconhecida.
+
+Na VPS de destino, instale primeiro uma versão compatível do Studio, transfira o ZIP por SSH/SFTP e execute:
+
+```sh
+sudo bash deploy/restore-vps.sh /root/ptgtp-backup.zip --replace
+```
+
+A opção --replace confirma a substituição dos dados e da senha atuais. A restauração verifica integridade e espaço disponível em uma área separada, rejeita caminhos externos, links simbólicos e tipos especiais, verifica o SQLite, normaliza a configuração e restaura permissões do usuário de serviço. O histórico e os resultados são preservados; sinais de atividade do worker são regenerados. O destino também precisa estar sem tarefas ativas. A instalação anterior e sua configuração ficam em /var/lib/ptgtp.previous-* e /etc/ptgtp/server.env.previous-*; se a inicialização ou o diagnóstico falhar, o script tenta retornar à instalação anterior. Não exclua as cópias até conferir a recuperação e os downloads.
+
+Esta primeira versão suporta a instalação padrão Debian/Ubuntu com configuração simples: PTGTP_DATA_DIR=/var/lib/ptgtp, senha ASCII no formato gerado pelo instalador, e valores numéricos opcionais de porta e reserva. Outras variáveis ou senhas personalizadas fora do formato portátil exigem tratamento manual. Ajustes em proxy, domínio, TLS, GPU e systemd precisam ser reaplicados no destino. O formato antigo .tar.gz do atualizador não é aceito pelo restaurador ZIP; preserve esses arquivos e migre manualmente se necessário. Não há agendamento automático nem restauração pela interface web. Uma queda abrupta durante a troca de diretórios pode exigir recuperação manual. Planeje espaço para manter simultaneamente o backup, a instalação anterior e os dados restaurados.
 
 ### Diagnóstico do servidor
 
