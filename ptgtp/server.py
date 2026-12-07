@@ -71,6 +71,8 @@ def create_app(root=None, password=None):
             raise HTTPException(401, "Acesso negado", headers={"WWW-Authenticate": 'Basic realm="P.T-GTP-2 Studio"'})
 
     def mutation(request: Request):
+        if (store.root / ".maintenance").exists():
+            raise HTTPException(503, "Servidor em manutenção")
         # Cabeçalho não simples: um site externo não pode enviá-lo sem preflight CORS.
         if request.headers.get("X-PTGTP-Request") != "1":
             raise HTTPException(403, "Solicitação não autorizada")
