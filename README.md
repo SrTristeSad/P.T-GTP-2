@@ -51,9 +51,20 @@ O diagnóstico usa a autenticação local sem mostrar a senha e confirma API, ba
 
 ### Como usar
 
-Navegue pelas pastas da área inputs do servidor, crie subpastas, envie arquivos individuais (até 64 MiB cada) ou salve texto com título, origem e categoria. A seleção é restrita à área de entrada; não permite navegar por arquivos arbitrários da VPS. Para usar arquivos existentes na VPS, copie-os para /var/lib/ptgtp/inputs usando a administração do servidor e permissões do usuário ptgtp. O original é mantido e a limpeza acontece durante a preparação.
+Navegue pelas pastas da área inputs do servidor, crie subpastas, envie arquivos individuais (até 64 MiB cada) ou salve texto com título, origem e categoria. A seleção é restrita à área de entrada; não permite navegar por arquivos arbitrários da VPS. Para usar arquivos existentes na VPS, copie-os para /var/lib/ptgtp/inputs usando a administração do servidor e permissões do usuário ptgtp. O original é mantido; a biblioteca web permite preparar uma versão limpa convencional ou deixar a limpeza neural para a tarefa de exportação.
 
 Escolha uma pasta inteira (incluindo subpastas) ou marque os arquivos que deseja preparar. A interface web oferece limpeza PyTorch, mascaramento, WhatsApp, deduplicação aproximada, relatório de qualidade e divisão treino/validação. A saída pode ser JSONL de texto ou JSONL tokenizado. O worker independente processa uma tarefa por vez, e a fila SQLite mantém as tarefas pendentes após reinicialização. Uma tarefa interrompida durante o processamento é marcada como falha quando o worker reinicia; não há retomada de progresso parcial. Cancelamento é cooperativo. Resultados só ficam disponíveis após conclusão e exigem autenticação.
+
+### Biblioteca web de textos
+
+Na área de entrada, abra **Biblioteca de textos** para listar os registros da pasta atual (50 por página), filtrar por título ou categoria na página exibida, criar e abrir documentos. Informe título, categoria, origem opcional e cole o conteúdo ou importe TXT/Markdown UTF-8 de até 2 MiB. PDF, DOCX, HTML e outros formatos continuam disponíveis como arquivos de entrada para processamento pelo worker, sem edição direta nessa versão.
+
+- **Visualizar limpeza**: aplica os filtros convencionais e o mascaramento de dados pessoais, mostrando registros e contagens sem gravar arquivos.
+- **Limpar e salvar**: recalcula a mesma limpeza e grava original e registros limpos no mesmo documento. O motor não repete a classificação contextual nesses registros pré-limpos.
+- **Salvar original**: grava somente o conteúdo original e os metadados; a tarefa de exportação poderá aplicar PyTorch conforme sua configuração. Ao editar um documento pré-limpo e salvar somente o original, a versão limpa antiga é descartada para evitar inconsistência.
+- **Abrir / editar / excluir**: a edição permanece vinculada ao caminho do documento aberto, mesmo quando a pasta exibida muda. A exclusão exige confirmação. O servidor compara a revisão SHA-256 e recusa alterações ou exclusões de documentos associados a tarefas pendentes ou em execução; a admissão de tarefas e as alterações da biblioteca são serializadas pelo SQLite.
+
+A prévia é convencional por decisão de arquitetura: não carrega outro runtime PyTorch no processo HTTP da VPS. A limpeza neural permanece no worker. O editor aceita até 2 MiB de texto UTF-8 e registros serializados de até 16 MiB; não há OCR, prévia neural assíncrona ou edição de documentos externos nesta etapa. O original continua armazenado sem criptografia, e o mascaramento não garante anonimização. A proteção da fila vale para as alterações via API; mudanças externas por SSH não são bloqueadas.
 
 ### Hardware e formato de saída
 
@@ -75,7 +86,7 @@ Configure as variáveis PTGTP_DATA_DIR (diretório privado absoluto) e PTGTP_ADM
 
 ### Limites desta versão
 
-Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão pelo painel ou backups periódicos automáticos. O atualizador cria backup antes da troca de versão. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, atualizador, serviços e interface web ainda precisam de validação em uma VPS real. A revisão avançada da biblioteca desktop ainda precisa ser exposta no painel web.
+Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão geral de arquivos pelo painel ou backups periódicos automáticos. O atualizador cria backup antes da troca de versão. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, atualizador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca web oferece revisão de registros próprios; a importação direta no editor de PDF/DOCX/HTML e a prévia neural assíncrona permanecem pendentes.
 
 ## Studio desktop — alternativa opcional
 
