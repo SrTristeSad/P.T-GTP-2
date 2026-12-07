@@ -17,7 +17,23 @@
 <div class="toolbar"><input id="folderName" placeholder="Nova pasta" aria-label="Nome da nova pasta"><button id="mkdir" type="button">Criar pasta</button></div>
 <div id="files" class="files"></div>
 <form id="upload"><label for="uploads">Importar arquivos (até 64 MiB cada)</label><input id="uploads" type="file" multiple accept=".txt,.md,.json,.jsonl,.csv,.pdf,.docx,.html,.htm" required><button>Enviar arquivos</button></form>
-<details><summary>Adicionar texto manualmente</summary><form id="paste"><label>Título<input id="title" required maxlength="200"></label><label>Categoria<select id="textCategory"></select></label><label>Origem (opcional)<input id="origin" maxlength="300"></label><label>Texto<textarea id="body" rows="6" required maxlength="2097152"></textarea></label><button>Salvar texto na pasta</button><p class="note">O original é salvo no servidor e limpo quando a tarefa é executada.</p></form></details>
+<details id="libraryPanel" open><summary>Biblioteca de textos</summary>
+<div class="library-head"><strong id="libraryCount">Documentos na pasta</strong><button type="button" id="newText">Novo texto</button></div>
+<label>Filtrar nesta página<input id="libraryFilter" type="search" placeholder="Título ou categoria"></label>
+<div id="libraryList" class="library-list"></div>
+<div class="toolbar"><button id="libraryPrev" type="button">Anterior</button><span id="libraryPage" class="note"></span><button id="libraryNext" type="button">Próxima</button></div>
+<form id="paste">
+<div class="editor-head"><strong id="editorTitle">Novo documento</strong><span id="editorLocation" class="note">/</span></div>
+<label>Título<input id="title" required maxlength="200"></label>
+<label>Categoria<select id="textCategory"></select></label>
+<label>Origem (opcional)<input id="origin" maxlength="300"></label>
+<label>Importar para o editor (TXT ou Markdown, até 2 MiB)<input id="editorImport" type="file" accept=".txt,.md"></label>
+<label>Texto original<textarea id="body" rows="8" required maxlength="2097152" placeholder="Cole ou importe seu texto aqui"></textarea></label>
+<div class="toolbar editor-actions"><button id="previewText" type="button">Visualizar limpeza</button><button type="submit" id="saveClean" class="primary">Limpar e salvar</button><button type="submit" id="saveRaw">Salvar original</button><button id="deleteText" type="button" hidden>Excluir</button></div>
+<p class="note">A prévia usa filtros convencionais e mascaramento de dados pessoais. Limpar e salvar guarda o original e a versão limpa; salvar original permite ao worker aplicar PyTorch na exportação.</p>
+<div id="previewPanel" hidden><label>Resultado da limpeza<textarea id="cleanedPreview" rows="7" readonly></textarea></label><p id="previewCounts" class="note"></p></div>
+<p id="editorStatus" role="status" class="note"></p>
+</form></details>
 </section>
 <section class="panel">
 <h2>2. Preparar dataset</h2>
