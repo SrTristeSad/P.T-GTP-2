@@ -1,0 +1,222 @@
+"""API web privada, destinada a um administrador por instalação."""
+import hashlib
+import os
+import secrets
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import FastAPI, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import BaseModel, Field
+
+from .core import SUPPORTED
+from .library import CATEGORIES, save_text
+from .server_store import Store, MAX_UPLOAD, MAX_SOURCES
+
+ASSETS = Path(__file__).with_name("web")
+DOWNLOADS = {"train.jsonl", "validation.jsonl", "quality.jsonl", "train.manifest.json"}
+
+
+class JobRequest(BaseModel):
+    folder: str = Field(default=".", max_length=1024)
+    files: list[str] = Field(default_factory=list, max_length=MAX_SOURCES)
+    category: str = "other"
+    advanced: bool = True
+    privacy: bool = True
+    whatsapp: bool = False
+    near_duplicates: bool = False
+    quality: bool = True
+    split: bool = False
+    validation_fraction: float = Field(default=0.1, gt=0, lt=1)
+    field: str = Field(default="text", min_length=1, max_length=100)
+
+
+class TextRequest(BaseModel):
+    folder: str = Field(default=".", max_length=1024)
+    title: str = Field(min_length=1, max_length=200)
+    category: str = "other"
+    text: str = Field(min_length=1, max_length=2 * 1024 * 1024)
+    origin: str = Field(default="", max_length=300)
+
+
+class FolderRequest(BaseModel):
+    parent: str = Field(default=".", max_length=1024)
+    name: str = Field(min_length=1, max_length=100)
+
+
+def safe_name(name):
+    if (not name or len(name) > 200 or name.startswith(".") or name.endswith((" ", "."))
+            or any(c in name for c in '/\\:*?"<>|') or any(ord(c) < 32 for c in name)):
+        raise ValueError("Nome inválido")
+    if name.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}:
+        raise ValueError("Nome reservado")
+    return name
+
+
+def create_app(root=None, password=None):
+    root = root or os.environ.get("PTGTP_DATA_DIR")
+    password = password or os.environ.get("PTGTP_ADMIN_PASSWORD")
+    if not root or not password or len(password) < 24 or not password.isascii():
+        raise RuntimeError("Configure PTGTP_DATA_DIR e PTGTP_ADMIN_PASSWORD (mínimo 24 caracteres ASCII)")
+    expected = hashlib.sha256(password.encode()).digest()
+    store = Store(root)
+    security = HTTPBasic(realm="P.T-GTP-2 Studio")
+
+    def auth(credentials: HTTPBasicCredentials = Depends(security)):
+        valid_user = secrets.compare_digest(credentials.username.encode(), b"admin")
+        valid_password = secrets.compare_digest(hashlib.sha256(credentials.password.encode()).digest(), expected)
+        if not (valid_user and valid_password):
+            raise HTTPException(401, "Acesso negado", headers={"WWW-Authenticate": 'Basic realm="P.T-GTP-2 Studio"'})
+
+    def mutation(request: Request):
+        # Cabeçalho não simples: um site externo não pode enviá-lo sem preflight CORS.
+        if request.headers.get("X-PTGTP-Request") != "1":
+            raise HTTPException(403, "Solicitação não autorizada")
+
+    app = FastAPI(title="P.T-GTP-2 Studio", docs_url=None, redoc_url=None,
+                  openapi_url=None, dependencies=[Depends(auth)])
+
+    @app.middleware("http")
+    async def secure_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response
+
+    @app.get("/")
+    def index():
+        return FileResponse(ASSETS / "index.html", media_type="text/html")
+
+    @app.get("/studio.js")
+    def javascript():
+        return FileResponse(ASSETS / "studio.js", media_type="application/javascript")
+
+    @app.get("/studio.css")
+    def css():
+        return FileResponse(ASSETS / "studio.css", media_type="text/css")
+
+    @app.get("/api/categories")
+    def categories():
+        return CATEGORIES
+
+    @app.get("/api/files")
+    def files(folder: str = "."):
+        try:
+            return {"folder": folder, "entries": store.browse(folder)}
+        except (OSError, ValueError):
+            raise HTTPException(400, "Pasta inválida")
+
+    @app.post("/api/folders", dependencies=[Depends(mutation)], status_code=201)
+    def folder(body: FolderRequest):
+        try:
+            parent = store.input_path(body.parent, directory=True)
+            path = parent / safe_name(body.name)
+            path.mkdir(mode=0o700)
+            return {"path": path.relative_to(store.inputs).as_posix()}
+        except FileExistsError:
+            raise HTTPException(409, "Pasta já existe")
+        except (OSError, ValueError):
+            raise HTTPException(400, "Pasta inválida")
+
+    @app.post("/api/upload", dependencies=[Depends(mutation)], status_code=201)
+    async def upload(request: Request, filename: str, folder: str = "."):
+        temporary = None
+        try:
+            parent = store.input_path(folder, directory=True)
+            name = safe_name(filename)
+            if Path(name).suffix.lower() not in SUPPORTED:
+                raise HTTPException(415, "Formato não suportado")
+            length = request.headers.get("content-length")
+            if length and int(length) > MAX_UPLOAD:
+                raise HTTPException(413, "Limite de 64 MiB por arquivo")
+            target = parent / name
+            temporary = parent / f".{uuid4().hex}.upload"
+            size = 0
+            with temporary.open("xb") as stream:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise HTTPException(413, "Limite de 64 MiB por arquivo")
+                    stream.write(chunk)
+            if not size:
+                raise HTTPException(400, "Arquivo vazio")
+            # Publicação atômica sem sobrescrever outro arquivo.
+            os.link(temporary, target)
+            return {"path": target.relative_to(store.inputs).as_posix(), "bytes": size}
+        except FileExistsError:
+            raise HTTPException(409, "Arquivo já existe")
+        except (OSError, ValueError):
+            raise HTTPException(400, "Não foi possível salvar")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    @app.post("/api/texts", dependencies=[Depends(mutation)], status_code=201)
+    def text(body: TextRequest):
+        try:
+            parent = store.input_path(body.folder, directory=True)
+            path = save_text(parent, title=body.title, category=body.category, text=body.text, origin=body.origin)
+            return {"path": path.relative_to(store.inputs).as_posix()}
+        except (OSError, ValueError):
+            raise HTTPException(400, "Texto ou pasta inválidos")
+
+    @app.post("/api/jobs", dependencies=[Depends(mutation)], status_code=202)
+    def job(body: JobRequest):
+        try:
+            if body.category not in CATEGORIES:
+                raise ValueError("Categoria inválida")
+            if body.files:
+                sources = sorted({store.input_path(p).relative_to(store.inputs).as_posix() for p in body.files})
+            else:
+                sources = store.sources(body.folder)
+            options = body.model_dump(exclude={"folder", "files"})
+            job_id = store.create(sources, options)
+            return {"id": job_id, "state": "queued"}
+        except (OSError, ValueError):
+            raise HTTPException(400, "Verifique arquivos, categoria ou capacidade da fila")
+
+    @app.get("/api/jobs")
+    def jobs():
+        return store.list()
+
+    @app.get("/api/jobs/{job_id}")
+    def status(job_id: str):
+        job = store.get(job_id)
+        if not job:
+            raise HTTPException(404, "Tarefa inexistente")
+        return job
+
+    @app.post("/api/jobs/{job_id}/cancel", dependencies=[Depends(mutation)])
+    def cancel(job_id: str):
+        if not store.cancel(job_id):
+            raise HTTPException(409, "Tarefa inexistente ou já encerrada")
+        return {"requested": True}
+
+    @app.get("/api/jobs/{job_id}/download/{filename}")
+    def download(job_id: str, filename: str):
+        job = store.get(job_id)
+        if not job or job["state"] != "completed" or filename not in DOWNLOADS:
+            raise HTTPException(404, "Arquivo indisponível")
+        try:
+            path = store.output_dir(job_id) / filename
+            if path.is_symlink() or not path.is_file():
+                raise ValueError()
+        except (OSError, ValueError):
+            raise HTTPException(404, "Arquivo indisponível")
+        return FileResponse(path, media_type="application/octet-stream", filename=filename)
+
+    return app
+
+
+def main():
+    import uvicorn
+    uvicorn.run("ptgtp.server:create_app", factory=True, host="127.0.0.1",
+                port=int(os.environ.get("PTGTP_PORT", "8765")), access_log=False)
+
+
+if __name__ == "__main__":
+    main()
