@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P.T-GTP-2 Studio</title>
+<link rel="stylesheet" href="/studio.css">
+<script src="/studio.js" defer></script>
+</head>
+<body>
+<header><div><h1>P.T-GTP-2 Studio</h1><p>Preparação de datasets no servidor</p></div><span id="serverStatus" role="status">Verificando servidor…</span></header>
+<main>
+<p id="message" role="status" aria-live="polite"></p>
+<section class="panel">
+<h2>1. Entrada de documentos</h2>
+<div class="toolbar"><button id="parent" type="button">Voltar</button><strong id="folder">/</strong><button id="refresh" type="button">Atualizar</button></div>
+<div class="toolbar"><input id="folderName" placeholder="Nova pasta" aria-label="Nome da nova pasta"><button id="mkdir" type="button">Criar pasta</button></div>
+<div id="files" class="files"></div>
+<form id="upload"><label for="uploads">Importar arquivos (até 64 MiB cada)</label><input id="uploads" type="file" multiple accept=".txt,.md,.json,.jsonl,.csv,.pdf,.docx,.html,.htm" required><button>Enviar arquivos</button></form>
+<details id="libraryPanel" open><summary>Biblioteca de textos</summary>
+<div class="library-head"><strong id="libraryCount">Documentos na pasta</strong><button type="button" id="newText">Novo texto</button></div>
+<label>Filtrar nesta página<input id="libraryFilter" type="search" placeholder="Título ou categoria"></label>
+<div id="libraryList" class="library-list"></div>
+<div class="toolbar"><button id="libraryPrev" type="button">Anterior</button><span id="libraryPage" class="note"></span><button id="libraryNext" type="button">Próxima</button></div>
+<form id="paste">
+<div class="editor-head"><strong id="editorTitle">Novo documento</strong><span id="editorLocation" class="note">/</span></div>
+<label>Título<input id="title" required maxlength="200"></label>
+<label>Categoria<select id="textCategory"></select></label>
+<label>Origem (opcional)<input id="origin" maxlength="300"></label>
+<label>Importar para o editor (TXT ou Markdown, até 2 MiB)<input id="editorImport" type="file" accept=".txt,.md"></label>
+<label>Texto original<textarea id="body" rows="8" required maxlength="2097152" placeholder="Cole ou importe seu texto aqui"></textarea></label>
+<div class="toolbar editor-actions"><button id="previewText" type="button">Visualizar limpeza</button><button type="submit" id="saveClean" class="primary">Limpar e salvar</button><button type="submit" id="saveRaw">Salvar original</button><button id="deleteText" type="button" hidden>Excluir</button></div>
+<p class="note">A prévia usa filtros convencionais e mascaramento de dados pessoais. Limpar e salvar guarda o original e a versão limpa; salvar original permite ao worker aplicar PyTorch na exportação.</p>
+<div id="previewPanel" hidden><label>Resultado da limpeza<textarea id="cleanedPreview" rows="7" readonly></textarea></label><p id="previewCounts" class="note"></p></div>
+<p id="editorStatus" role="status" class="note"></p>
+</form></details>
+</section>
+<section class="panel">
+<h2>2. Preparar dataset</h2>
+<form id="prepare">
+<label>Categoria dos arquivos externos<select id="category"></select></label>
+<label class="check"><input id="selectedOnly" type="checkbox"> Processar apenas arquivos marcados</label>
+<label class="check"><input id="advanced" type="checkbox" checked> Limpeza neural PyTorch</label>
+<label class="check"><input id="privacy" type="checkbox" checked> Mascarar dados pessoais</label>
+<label class="check"><input id="whatsapp" type="checkbox"> TXT no formato WhatsApp</label>
+<label class="check"><input id="near" type="checkbox"> Remover textos quase idênticos</label>
+<label class="check"><input id="quality" type="checkbox" checked> Relatório de qualidade</label>
+<label class="check"><input id="split" type="checkbox"> Separar validação por fonte</label>
+<details><summary>Hardware e formato de saída</summary>
+<label>Dispositivo neural<select id="device"><option value="cpu">CPU</option></select></label>
+<button type="button" id="refreshHardware">Detectar hardware</button>
+<label>Linhas por lote<input id="batchSize" type="number" min="1" max="4096" value="128" required></label>
+<label>Formato<select id="profile"><option value="text">JSONL de texto</option><option value="tokens">JSONL tokenizado (input_ids)</option></select></label>
+<div id="tokenizerSettings" hidden>
+<label>Tokenizer registrado<select id="tokenizer"><option value="">Selecione um tokenizer</option></select></label>
+<label>Registrar tokenizer.json<input id="tokenizerUpload" type="file" accept=".json"></label>
+<button id="registerTokenizer" type="button">Registrar tokenizer</button>
+<label>Tokens por sequência<input id="maxTokens" type="number" min="2" max="131072" value="2048" required></label>
+<p class="note">Use o tokenizer do modelo de destino. Sem truncamento, padding ou tokens especiais automáticos.</p>
+</div>
+</details>
+<label>Validação (%)<input id="fraction" type="number" min="1" max="99" value="10" required></label>
+<label>Campo JSON/CSV<input id="field" value="text" required maxlength="100"></label>
+<button class="primary">Iniciar preparação</button>
+<p class="note">Sem seleção manual, toda a pasta e suas subpastas serão processadas. Você pode fechar o navegador depois de criar a tarefa.</p>
+</form>
+</section>
+<section class="panel wide">
+<h2>3. Tarefas e resultados</h2>
+<p class="note">Os resultados são armazenados no servidor; baixe-os após a conclusão.</p>
+<div id="jobs"></div>
+</section>
+<section class="panel wide">
+<div class="toolbar"><h2>4. Armazenamento da VPS</h2><button type="button" id="storageRefresh">Atualizar espaço</button></div>
+<p id="diskStatus" role="status" class="note">Carregando armazenamento…</p>
+<progress id="diskUsage" max="100" value="0"></progress>
+<div id="storageAreas" class="storage-areas"></div>
+<h3>Datasets armazenados</h3>
+<p class="note">Exclua resultados que não precisa mais. Os documentos de entrada e o histórico das tarefas são preservados.</p>
+<div id="storedResults"></div>
+<div class="toolbar"><button id="resultsPrev" type="button">Anterior</button><span id="resultsPage" class="note"></span><button id="resultsNext" type="button">Próxima</button></div>
+</section>
+<section class="panel wide">
+<div class="toolbar"><h2>5. Backups do servidor</h2><button type="button" id="backupRefresh">Atualizar</button></div>
+<p class="note">Crie uma cópia portátil dos documentos, resultados, tokenizers, histórico e configuração de acesso. Aguarde a fila de preparação terminar.</p>
+<label class="check"><input id="backupConsent" type="checkbox"> Entendo que o ZIP contém documentos privados e a senha administrativa, sem criptografia.</label>
+<div class="toolbar"><button type="button" id="backupCreate" class="primary" disabled>Criar backup</button><span id="backupStatus" role="status" class="note"></span></div>
+<div id="backupList"></div>
+<p class="note">Para restaurar em outra VPS, baixe o ZIP e use o procedimento administrativo do README. Nenhum backup é restaurado pelo navegador.</p>
+</section>
+</main>
+</body>
+</html>
