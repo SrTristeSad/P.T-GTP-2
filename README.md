@@ -1,10 +1,55 @@
 # P.T-GTP-2 — v2 (alpha)
 
-Preparação local de datasets para modelos de linguagem, sem remover pontuação, maiúsculas ou palavras gramaticais.
+Plataforma de preparação de datasets para modelos de linguagem. O Studio web é a interface principal: o motor Python/PyTorch executa no servidor, e o navegador acompanha as tarefas. A interface desktop permanece como alternativa opcional.
 
-## Studio — aplicativo gráfico
+## Studio web — VPS primeiro
 
-A interface desktop é o modo recomendado de uso. Selecione arquivos ou pastas, configure a limpeza, escolha o destino e clique em **Preparar dataset**. O processamento roda em segundo plano dentro do aplicativo, com progresso por arquivo, cancelamento cooperativo e relatório de resultados. Não há envio dos textos para servidores.
+### Instalação inicial (Debian/Ubuntu com systemd)
+
+A partir da raiz do repositório, em uma VPS Linux com Python 3.10+:
+
+```sh
+sudo bash deploy/install-vps.sh
+```
+
+O instalador cria um usuário de serviço dedicado, instala o runtime CPU e o extra server (sem PySide6), configura os serviços ptgtp-api e ptgtp-worker, gera uma senha aleatória e cria o armazenamento privado em /var/lib/ptgtp. A aplicação escuta apenas em 127.0.0.1:8765. Não abre portas públicas, não configura domínio/TLS e não instala Docker. A instalação não é um procedimento de atualização; se já houver serviços instalados, o script solicita atualização manual.
+
+Para primeiro acesso, faça um túnel SSH a partir do seu computador (substitua USUARIO e HOST pelos seus dados):
+
+```sh
+ssh -L 8765:127.0.0.1:8765 USUARIO@HOST
+```
+
+Abra http://127.0.0.1:8765 no navegador. O usuário é admin. Consulte a senha no servidor com sudo cat /etc/ptgtp/server.env e guarde-a em local seguro. Para publicar com um domínio, configure um proxy reverso HTTPS apontando para 127.0.0.1:8765; nunca exponha a autenticação HTTP Basic diretamente pela internet sem TLS. Limite requisições no proxy (uploads de até 64 MiB, conforme o uso) e aplique limites de tentativas de autenticação.
+
+```sh
+sudo systemctl status ptgtp-api ptgtp-worker
+sudo journalctl -u ptgtp-api -u ptgtp-worker
+```
+
+### Como usar
+
+Navegue pelas pastas da área inputs do servidor, crie subpastas, envie arquivos individuais (até 64 MiB cada) ou salve texto com título, origem e categoria. A seleção é restrita à área de entrada; não permite navegar por arquivos arbitrários da VPS. Para usar arquivos existentes na VPS, copie-os para /var/lib/ptgtp/inputs usando a administração do servidor e permissões do usuário ptgtp. O original é mantido e a limpeza acontece durante a preparação.
+
+Escolha uma pasta inteira (incluindo subpastas) ou marque os arquivos que deseja preparar. A primeira versão web oferece configuração de limpeza PyTorch em CPU, mascaramento, WhatsApp, deduplicação aproximada, relatório de qualidade e divisão treino/validação. A saída é JSONL de texto. O worker independente processa uma tarefa por vez, e a fila SQLite mantém as tarefas pendentes após reinicialização. Uma tarefa interrompida durante o processamento é marcada como falha quando o worker reinicia; não há retomada de progresso parcial. Cancelamento é cooperativo. Resultados só ficam disponíveis após conclusão e exigem autenticação.
+
+### Execução local (PC ou servidor de teste)
+
+Instale Python 3.10+ e use um ambiente virtual:
+
+```sh
+python -m pip install ".[server]"
+```
+
+Configure as variáveis PTGTP_DATA_DIR (diretório privado absoluto) e PTGTP_ADMIN_PASSWORD (senha ASCII longa, pelo menos 24 caracteres, preferencialmente aleatória). Execute ptgtp-server e ptgtp-worker em dois processos com o mesmo diretório de dados. Abra http://127.0.0.1:8765. No Windows, as variáveis podem ser configuradas no PowerShell antes de iniciar os processos. O pacote não depende de interface gráfica.
+
+### Limites desta versão
+
+Instalação de administrador único, login HTTP Basic, sem contas multiusuário, quotas globais, rotação de senha pelo painel, exclusão pelo painel ou backups automáticos. Não publique diretamente na internet sem HTTPS, controle de acesso e limites no proxy. Os documentos originais e resultados permanecem em disco sem criptografia; faça backups protegidos e monitore espaço livre. A seleção de fontes registra os caminhos existentes quando a tarefa é criada, não uma cópia imutável do conteúdo; não altere os arquivos pelo sistema operacional durante a preparação. O instalador, serviços e interface web ainda precisam de validação em uma VPS real. A biblioteca desktop mantém recursos de revisão, seleção de GPU e tokenização que ainda precisam ser expostos no painel web.
+
+## Studio desktop — alternativa opcional
+
+O aplicativo PySide6 permanece disponível para uso local.
 
 ### Biblioteca de textos e pasta de entrada
 
