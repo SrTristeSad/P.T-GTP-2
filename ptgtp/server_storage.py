@@ -36,11 +36,15 @@ def inventory(root, *, max_entries=50000, seconds=2):
     remaining = max_entries
     deadline = time.monotonic() + seconds
     complete = True
+    def scan_error(_exc):
+        nonlocal complete
+        complete = False
+
     for name in ("inputs", "outputs", "tokenizers", "scratch"):
         base = root / name
         size, files = 0, 0
         if base.is_dir() and not base.is_symlink():
-            for current, dirs, names in os.walk(base, followlinks=False):
+            for current, dirs, names in os.walk(base, followlinks=False, onerror=scan_error):
                 dirs[:] = [d for d in dirs if not (Path(current) / d).is_symlink()]
                 remaining -= 1 + len(dirs)
                 if remaining <= 0 or time.monotonic() > deadline:
@@ -62,8 +66,15 @@ def inventory(root, *, max_entries=50000, seconds=2):
                 if remaining <= 0 or time.monotonic() > deadline:
                     break
         totals[name] = {"bytes": size, "files": files}
+    volumes = {}
+    for name in totals:
+        base = root / name
+        if base.is_dir() and not base.is_symlink():
+            volume = shutil.disk_usage(base)
+            volumes[name] = volume.free
     return {"total_bytes": usage.total, "used_bytes": usage.used, "free_bytes": usage.free,
-            "reserve_bytes": reserve_bytes(), "low_space": usage.free < reserve_bytes(),
+            "reserve_bytes": reserve_bytes(), "low_space": min([usage.free, *volumes.values()]) < reserve_bytes(),
+            "area_free_bytes": volumes,
             "areas": totals, "complete": complete}
 
 
