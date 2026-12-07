@@ -149,8 +149,15 @@ class Store:
 
     def finish(self, job_id, state, report=None, error=None):
         with self.connection() as db:
-            db.execute("UPDATE jobs SET state=?,report=?,error=? WHERE id=? AND state='running'",
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state,cancel FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or row["state"] != "running":
+                return None
+            if row["cancel"] and state == "completed":
+                state, report = "cancelled", None
+            db.execute("UPDATE jobs SET state=?,report=?,error=? WHERE id=?",
                        (state, json.dumps(report) if report is not None else None, error, job_id))
+            return state
 
     def interrupted(self):
         with self.connection() as db:
