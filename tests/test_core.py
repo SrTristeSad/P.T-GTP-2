@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from ptgtp.core import normalize, prepare, redact, whatsapp_messages
 
 
@@ -43,6 +44,46 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(source, output)
             self.assertFalse(output.exists())
+
+
+    def test_empty_dataset_rolls_back_all_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output, quality = root / "empty.txt", root / "train.jsonl", root / "quality.jsonl"
+            source.write_text("   \n\t", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Nenhum registro útil"):
+                prepare(source, output, quality_report=quality, quality_neural=False)
+            self.assertFalse(output.exists())
+            self.assertFalse(quality.exists())
+            self.assertTrue(source.exists())
+
+    def test_final_progress_failure_rolls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output, quality = root / "a.txt", root / "train.jsonl", root / "quality.jsonl"
+            source.write_text("Texto válido.", encoding="utf-8")
+
+            def progress(done, total):
+                if done == total:
+                    raise RuntimeError("Falha na notificação final")
+
+            with self.assertRaises(RuntimeError):
+                prepare(source, output, quality_report=quality, quality_neural=False, progress=progress)
+            self.assertFalse(output.exists())
+            self.assertFalse(quality.exists())
+            self.assertTrue(source.exists())
+
+    def test_quality_uses_selected_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output, quality = root / "a.txt", root / "train.jsonl", root / "quality.jsonl"
+            source.write_text("Texto válido.", encoding="utf-8")
+            with patch("ptgtp.core.resolve_device"), patch("ptgtp.core.assess", return_value={
+                "words": 2, "characters": 13, "flags": []
+            }) as assessor:
+                report = prepare(source, output, quality_report=quality, quality_neural=True, device="cuda:0")
+            self.assertEqual(assessor.call_args.kwargs["device"], "cuda:0")
+            self.assertEqual(report["neural_device"], "cuda:0")
 
 
 if __name__ == "__main__":
