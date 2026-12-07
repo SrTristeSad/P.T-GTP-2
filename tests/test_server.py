@@ -172,3 +172,73 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([i for row in rows for i in row["input_ids"]], [1,2,1])
         manifest = self.client.get(url+"train.manifest.json", auth=self.auth).json()
         self.assertEqual(manifest["tokenizer_sha256"], identifier)
+
+
+    def test_library_preview_save_and_revision(self):
+        payload = {"title": "Teste", "category": "article", "text": "Publicidade\n\nContato: exemplo@example.com", "origin": "Manual", "clean": True}
+        preview = self.client.post("/api/library/preview", json={"text": payload["text"], "category": "article"},
+                                   auth=self.auth, headers=self.headers)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["records"], ["Contato: [EMAIL]"])
+        self.assertEqual(list((self.root / "inputs").iterdir()), [])
+        created = self.client.post("/api/texts", json=payload, auth=self.auth, headers=self.headers)
+        self.assertEqual(created.status_code, 201, created.text)
+        path = created.json()["path"]
+        url = "/api/library/document"
+        doc = self.client.get(url, params={"path": path}, auth=self.auth).json()
+        self.assertEqual(doc["text"], payload["text"])
+        self.assertEqual(doc["cleaned_records"], preview.json()["records"])
+        page = self.client.get("/api/library", auth=self.auth).json()
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["items"][0]["title"], "Teste")
+        self.assertNotIn("text", page["items"][0])
+        revision = doc["revision"]
+        changed = {**payload, "title": "Revisado", "clean": False, "revision": revision}
+        result = self.client.put(url, params={"path": path}, json=changed,
+                                 auth=self.auth, headers=self.headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        latest = self.client.get(url, params={"path": path}, auth=self.auth).json()
+        self.assertNotIn("cleaned_records", latest)
+        self.assertNotEqual(latest["revision"], revision)
+        self.assertEqual(self.client.put(url, params={"path": path}, json=changed,
+                         auth=self.auth, headers=self.headers).status_code, 409)
+        self.assertEqual(self.client.post("/api/library/delete", params={"path": path},
+                         json={"revision": revision}, auth=self.auth, headers=self.headers).status_code, 409)
+        self.assertEqual(self.client.post("/api/library/delete", params={"path": path},
+                         json={"revision": latest["revision"]}, auth=self.auth, headers=self.headers).status_code, 200)
+        self.assertFalse((self.root / "inputs" / path).exists())
+
+    def test_library_active_job_protects_document(self):
+        payload = {"title": "Original", "category": "other", "text": "Hello!"}
+        created = self.client.post("/api/texts", json=payload, auth=self.auth, headers=self.headers)
+        self.assertEqual(created.status_code, 201)
+        path = created.json()["path"]
+        url = "/api/library/document"
+        revision = self.client.get(url, params={"path": path}, auth=self.auth).json()["revision"]
+        job_id = self.new_job()
+        store = Store(self.root)
+        for state in ("queued", "running"):
+            if state == "running":
+                claimed = store.claim()
+            self.assertEqual(self.client.put(url, params={"path": path},
+                json={**payload, "title": "Mudança", "revision": revision},
+                auth=self.auth, headers=self.headers).status_code, 409)
+            self.assertEqual(self.client.post("/api/library/delete", params={"path": path},
+                json={"revision": revision}, auth=self.auth, headers=self.headers).status_code, 409)
+        process_job(store, claimed)
+        self.assertEqual(store.get(job_id)["state"], "completed")
+        self.assertEqual(self.client.post("/api/library/delete", params={"path": path},
+            json={"revision": revision}, auth=self.auth, headers=self.headers).status_code, 200)
+
+    def test_library_auth_csrf_traversal_and_ordinary_file(self):
+        self.assertEqual(self.upload().status_code, 201)
+        self.assertEqual(self.client.get("/api/library").status_code, 401)
+        self.assertEqual(self.client.get("/api/library/document", params={"path": "../secret"},
+                                          auth=self.auth).status_code, 404)
+        self.assertEqual(self.client.get("/api/library/document", params={"path": "a.txt"},
+                                          auth=self.auth).status_code, 404)
+        self.assertEqual(self.client.post("/api/library/preview", json={"text": "Hello"},
+                                          auth=self.auth).status_code, 403)
+        self.assertEqual(self.client.post("/api/library/delete", params={"path":"a.txt"},
+            json={"revision":"0"*64}, auth=self.auth, headers=self.headers).status_code, 400)
+        self.assertTrue((self.root / "inputs" / "a.txt").exists())
