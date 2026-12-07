@@ -72,6 +72,12 @@ A opção --replace confirma a substituição dos dados e da senha atuais. A res
 
 Esta primeira versão suporta a instalação padrão Debian/Ubuntu com configuração simples: PTGTP_DATA_DIR=/var/lib/ptgtp, senha ASCII no formato gerado pelo instalador, e valores numéricos opcionais de porta e reserva. Outras variáveis ou senhas personalizadas fora do formato portátil exigem tratamento manual. Ajustes em proxy, domínio, TLS, GPU e systemd precisam ser reaplicados no destino. O formato antigo .tar.gz do atualizador não é aceito pelo restaurador ZIP; preserve esses arquivos e migre manualmente se necessário. Não há agendamento automático nem restauração pela interface web; a criação, download e exclusão de backups web estão disponíveis no painel. Uma queda abrupta durante a troca de diretórios pode exigir recuperação manual. Planeje espaço para manter simultaneamente o backup, a instalação anterior e os dados restaurados.
 
+### Limites operacionais e consistência
+
+O Studio limita os corpos JSON da API a 16 MiB, inclusive requisições segmentadas sem Content-Length. Uploads de documentos continuam limitados a 64 MiB e tokenizers a 32 MiB; os endpoints mantêm as verificações incrementais. O servidor Uvicorn limita a concorrência a 32 e o keep-alive ocioso a 5 segundos. Esses limites são medidas preventivas, não quotas de memória nem proteção integral contra negação de serviço: configure também limites e timeouts no proxy reverso. Erros de validação não devolvem os dados brutos enviados pelo usuário.
+
+O motor recusa exportações sem registros úteis, remove saídas criadas pela execução se houver falha no encerramento ou no callback de progresso e aplica ao relatório neural de qualidade o mesmo dispositivo selecionado para a preparação. O relatório e o dataset continuam sendo publicados apenas quando a tarefa termina com sucesso.
+
 ### Diagnóstico do servidor
 
 ```sh
