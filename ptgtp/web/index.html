@@ -80,6 +80,14 @@
 <div id="storedResults"></div>
 <div class="toolbar"><button id="resultsPrev" type="button">Anterior</button><span id="resultsPage" class="note"></span><button id="resultsNext" type="button">Próxima</button></div>
 </section>
+<section class="panel wide">
+<div class="toolbar"><h2>5. Backups do servidor</h2><button type="button" id="backupRefresh">Atualizar</button></div>
+<p class="note">Crie uma cópia portátil dos documentos, resultados, tokenizers, histórico e configuração de acesso. Aguarde a fila de preparação terminar.</p>
+<label class="check"><input id="backupConsent" type="checkbox"> Entendo que o ZIP contém documentos privados e a senha administrativa, sem criptografia.</label>
+<div class="toolbar"><button type="button" id="backupCreate" class="primary" disabled>Criar backup</button><span id="backupStatus" role="status" class="note"></span></div>
+<div id="backupList"></div>
+<p class="note">Para restaurar em outra VPS, baixe o ZIP e use o procedimento administrativo do README. Nenhum backup é restaurado pelo navegador.</p>
+</section>
 </main>
 </body>
 </html>
