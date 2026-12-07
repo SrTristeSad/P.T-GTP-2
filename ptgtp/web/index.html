@@ -8,7 +8,7 @@
 <script src="/studio.js" defer></script>
 </head>
 <body>
-<header><div><h1>P.T-GTP-2 Studio</h1><p>Preparação de datasets no servidor</p></div><span>Instalação privada</span></header>
+<header><div><h1>P.T-GTP-2 Studio</h1><p>Preparação de datasets no servidor</p></div><span id="serverStatus" role="status">Verificando servidor…</span></header>
 <main>
 <p id="message" role="status" aria-live="polite"></p>
 <section class="panel">
@@ -24,12 +24,25 @@
 <form id="prepare">
 <label>Categoria dos arquivos externos<select id="category"></select></label>
 <label class="check"><input id="selectedOnly" type="checkbox"> Processar apenas arquivos marcados</label>
-<label class="check"><input id="advanced" type="checkbox" checked> Limpeza neural PyTorch (CPU)</label>
+<label class="check"><input id="advanced" type="checkbox" checked> Limpeza neural PyTorch</label>
 <label class="check"><input id="privacy" type="checkbox" checked> Mascarar dados pessoais</label>
 <label class="check"><input id="whatsapp" type="checkbox"> TXT no formato WhatsApp</label>
 <label class="check"><input id="near" type="checkbox"> Remover textos quase idênticos</label>
 <label class="check"><input id="quality" type="checkbox" checked> Relatório de qualidade</label>
 <label class="check"><input id="split" type="checkbox"> Separar validação por fonte</label>
+<details><summary>Hardware e formato de saída</summary>
+<label>Dispositivo neural<select id="device"><option value="cpu">CPU</option></select></label>
+<button type="button" id="refreshHardware">Detectar hardware</button>
+<label>Linhas por lote<input id="batchSize" type="number" min="1" max="4096" value="128" required></label>
+<label>Formato<select id="profile"><option value="text">JSONL de texto</option><option value="tokens">JSONL tokenizado (input_ids)</option></select></label>
+<div id="tokenizerSettings" hidden>
+<label>Tokenizer registrado<select id="tokenizer"><option value="">Selecione um tokenizer</option></select></label>
+<label>Registrar tokenizer.json<input id="tokenizerUpload" type="file" accept=".json"></label>
+<button id="registerTokenizer" type="button">Registrar tokenizer</button>
+<label>Tokens por sequência<input id="maxTokens" type="number" min="2" max="131072" value="2048" required></label>
+<p class="note">Use o tokenizer do modelo de destino. Sem truncamento, padding ou tokens especiais automáticos.</p>
+</div>
+</details>
 <label>Validação (%)<input id="fraction" type="number" min="1" max="99" value="10" required></label>
 <label>Campo JSON/CSV<input id="field" value="text" required maxlength="100"></label>
 <button class="primary">Iniciar preparação</button>
