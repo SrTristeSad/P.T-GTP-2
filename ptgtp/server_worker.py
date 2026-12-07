@@ -123,13 +123,6 @@ def run(store, stop):
                     if now - last_idle >= 5:
                         store.heartbeat("idle")
                         last_idle = now
-                    try:
-                        require_space(store.root)
-                        require_space(store.outputs)
-                        require_space(store.scratch)
-                    except LowDiskSpace:
-                        stop.wait(5)
-                        continue
                     if (store.root / ".maintenance").exists():
                         stop.wait(0.75)
                         continue
@@ -142,6 +135,13 @@ def run(store, stop):
                                     last_idle = 0.0
                         except Timeout:
                             stop.wait(0.75)
+                        continue
+                    try:
+                        require_space(store.root)
+                        require_space(store.outputs)
+                        require_space(store.scratch)
+                    except LowDiskSpace:
+                        stop.wait(5)
                         continue
                     job = store.claim()
                     if job is None:
