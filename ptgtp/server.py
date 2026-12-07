@@ -102,7 +102,7 @@ def create_app(root=None, password=None):
         if not (valid_user and valid_password):
             raise HTTPException(401, "Acesso negado", headers={"WWW-Authenticate": 'Basic realm="P.T-GTP-2 Studio"'})
 
-    def mutation(request: Request):
+    def mutation_lock(request: Request):
         # Cabeçalho não simples: um site externo não pode enviá-lo sem preflight CORS.
         if request.headers.get("X-PTGTP-Request") != "1":
             raise HTTPException(403, "Solicitação não autorizada")
@@ -115,11 +115,13 @@ def create_app(root=None, password=None):
         try:
             if (store.root / ".maintenance").exists():
                 raise HTTPException(503, "Servidor em manutenção")
-            if backups.active():
-                raise HTTPException(409, "Backup em preparação. Aguarde a conclusão.")
             yield
         finally:
             lock.release()
+
+    def mutation(_=Depends(mutation_lock)):
+        if backups.active():
+            raise HTTPException(409, "Backup em preparação. Aguarde a conclusão.")
 
     app = FastAPI(title="P.T-GTP-2 Studio", docs_url=None, redoc_url=None,
                   openapi_url=None, dependencies=[Depends(auth)])
@@ -183,7 +185,7 @@ def create_app(root=None, password=None):
                                  headers={"Content-Disposition": f'attachment; filename="ptgtp-{identifier}.zip"'},
                                  background=BackgroundTask(stream.close))
 
-    @app.post("/api/backups/{identifier}/delete", dependencies=[Depends(mutation)])
+    @app.post("/api/backups/{identifier}/delete", dependencies=[Depends(mutation_lock)])
     def delete_backup(identifier: str):
         try:
             backups.remove(identifier)
