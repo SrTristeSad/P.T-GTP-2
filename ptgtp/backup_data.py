@@ -89,7 +89,7 @@ def snapshot_database(source, target):
     check_db(target)
 
 
-def create(root, config, destination):
+def create(root, config, destination, *, checkpoint=None):
     root, config, destination = Path(root), Path(config), Path(destination)
     if not root.is_dir() or root.is_symlink() or config.is_symlink() or not config.is_file():
         raise ValueError("Instalação inválida")
@@ -114,6 +114,8 @@ def create(root, config, destination):
                 digest, size = hashlib.sha256(), 0
                 with archive.open(name, "w", force_zip64=True) as output:
                     while chunk := stream.read(CHUNK):
+                        if checkpoint:
+                            checkpoint()
                         if shutil.disk_usage(stage).free < RESERVE + len(chunk):
                             raise OSError("Espaço insuficiente para backup")
                         digest.update(chunk)
@@ -207,7 +209,7 @@ def inspect(archive):
     return files, directories, total
 
 
-def verify_or_extract(source, stage=None):
+def verify_or_extract(source, stage=None, *, checkpoint=None):
     with zipfile.ZipFile(source, "r") as archive:
         files, directories, total = inspect(archive)
         config_bytes(archive.read(CONFIG))
@@ -229,6 +231,8 @@ def verify_or_extract(source, stage=None):
                     output = target.open("xb")
                 with archive.open(name) as stream:
                     while chunk := stream.read(CHUNK):
+                        if checkpoint:
+                            checkpoint()
                         size += len(chunk)
                         if size > meta["bytes"]:
                             raise ValueError("Tamanho real divergente")
