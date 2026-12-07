@@ -35,6 +35,7 @@ api_paused=0
 worker_paused=0
 switched=0
 success=0
+maintenance=0
 
 cleanup() {
   rc=$?
@@ -53,6 +54,7 @@ cleanup() {
       done
       systemctl daemon-reload
     fi
+    if [[ "$maintenance" == 1 ]]; then rm -f "$DATA/.maintenance"; fi
     if [[ "$worker_paused" == 1 ]]; then systemctl start "$WORKER" || rc=1; fi
     if [[ "$api_paused" == 1 ]]; then systemctl start "$API" || rc=1; fi
     echo "Atualização não concluída. Verifique os serviços anteriores e os logs." >&2
@@ -89,9 +91,12 @@ if count:
 PY
 worker_paused=1
 systemctl stop "$WORKER"
+[[ ! -e "$DATA/.maintenance" ]] || { echo "Marcador de manutenção preexistente; verifique a instalação." >&2; exit 1; }
+( set -o noclobber; : >"$DATA/.maintenance" )
+maintenance=1
 
 # Backup consistente da instalação parada. Inclui originais, resultados e senha.
-tar -C / -czf "$scratch/data.tar.gz" var/lib/ptgtp etc/ptgtp
+tar -C / --exclude=var/lib/ptgtp/.maintenance -czf "$scratch/data.tar.gz" var/lib/ptgtp etc/ptgtp
 chmod 0600 "$scratch/data.tar.gz"
 mv "$scratch/data.tar.gz" "$backup"
 echo "Backup privado: $backup"
@@ -110,6 +115,8 @@ systemctl start "$WORKER" "$API"
 python3 "$SOURCE/deploy/check-vps.py" --release "$release_id" --wait 45
 systemctl is-active --quiet "$WORKER"
 systemctl is-active --quiet "$API"
+rm -f "$DATA/.maintenance"
+maintenance=0
 success=1
 echo "Atualização concluída: $release_id"
 echo "Os dados e a senha foram preservados. Releases anteriores continuam em disco."
