@@ -315,7 +315,7 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                         if profile == "tokens":
                             report["tokens"][partition] += len(row["input_ids"])
                     if quality_path is not None:
-                        result = assess(text, neural=quality_neural, batch_size=batch_size, check_cancel=check_cancel)
+                        result = assess(text, neural=quality_neural, batch_size=batch_size, check_cancel=check_cancel, device=device)
                         if contextual.get("alerta_privacidade_neural") and "possivel_dado_privado_neural" not in result["flags"]:
                             result["flags"].append("possivel_dado_privado_neural")
                         accumulate(report["quality"], result)
@@ -329,6 +329,8 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                         report["split"]["validation" if is_validation else "train"] += 1
             if cancelled and cancelled():
                 raise ProcessingCancelled()
+            if not report["accepted"]:
+                raise ValueError("Nenhum registro útil após limpeza")
             if validation is not None and not all(report["split"][key] for key in ("train", "validation")):
                 raise ValueError("Partição vazia após limpeza; use mais fontes independentes")
             if quality_path is not None:
@@ -339,10 +341,11 @@ def prepare(source, output, *, field="text", whatsapp=False, privacy=True,
                             "output_rows": partition_rows, "tokens": report["tokens"]}
                 json.dump(metadata, streams[manifest], ensure_ascii=False, indent=2)
                 streams[manifest].write("\n")
+        check_cancel()
+        if progress:
+            progress(len(files), len(files))
     except BaseException:
         for target in created:
             target.unlink(missing_ok=True)
         raise
-    if progress:
-        progress(len(files), len(files))
     return report
