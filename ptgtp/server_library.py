@@ -1,12 +1,19 @@
 """Biblioteca web: limpeza convencional limitada, revisões e metadados."""
+import json
+import os
+import tempfile
 from threading import BoundedSemaphore
 
 from .core import clean_library_text
-from .library import open_text, save_text, delete_text
+from .library import open_text, save_text, delete_text, SCHEMA
 
 MAX_TEXT_BYTES = 2 * 1024 * 1024
 MAX_LIBRARY_BYTES = 16 * 1024 * 1024
 PAGE_SIZE = 50
+
+
+class RevisionConflict(ValueError):
+    pass
 
 
 class PreviewBusy(ValueError):
@@ -45,6 +52,10 @@ def read_library_path(path):
         raise ValueError("Registro inválido ou acima de 16 MiB")
     value = open_text(path.parent, path.name)
     validate_text(value["text"])
+    cleaned = value.get("cleaned_records")
+    if cleaned is not None and (not isinstance(cleaned, list) or not cleaned or
+            not all(isinstance(x, str) and x.strip() for x in cleaned)):
+        raise ValueError("Registros limpos inválidos")
     return value
 
 
@@ -65,11 +76,34 @@ def page_documents(store, folder, offset=0):
     return {"items": items, "offset": offset, "total": len(paths), "page_size": PAGE_SIZE}
 
 
-def update_document(store, relative, revision, *, title, category, origin, text, clean):
+def _payload(title, category, origin, text, clean):
     validate_text(text)
     cleaned = preview_text(text, category)["records"] if clean else None
+    record = {"schema": SCHEMA, "title": title.strip(), "category": category,
+              "origin": origin.strip(), "text": text}
+    if cleaned is not None:
+        record["cleaned_records"] = cleaned
+    if len(json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")) > MAX_LIBRARY_BYTES:
+        raise ValueError("Registro serializado acima de 16 MiB")
+    return cleaned
+
+
+def create_document(store, folder, *, title, category, origin, text, clean):
+    parent = store.input_path(folder, directory=True)
+    cleaned = _payload(title, category, origin, text, clean)
+    with tempfile.TemporaryDirectory(prefix=".text-", dir=parent) as staging:
+        path = save_text(staging, title=title, category=category, origin=origin,
+                         text=text, cleaned_records=cleaned)
+        target = parent / path.name
+        os.link(path, target)
+    return target.relative_to(store.inputs).as_posix()
+
+
+def update_document(store, relative, revision, *, title, category, origin, text, clean):
+    cleaned = _payload(title, category, origin, text, clean)
     with store.editable_source(relative) as path:
-        read_library_path(path)
+        if read_library_path(path)["revision"] != revision:
+            raise RevisionConflict("Documento alterado; abra a revisão atual")
         save_text(path.parent, title=title, category=category, origin=origin, text=text,
                   cleaned_records=cleaned, document_id=path.name, expected_revision=revision)
         return read_library_path(path)["revision"]
@@ -77,5 +111,6 @@ def update_document(store, relative, revision, *, title, category, origin, text,
 
 def remove_document(store, relative, revision):
     with store.editable_source(relative) as path:
-        read_library_path(path)
+        if read_library_path(path)["revision"] != revision:
+            raise RevisionConflict("Documento alterado; abra a revisão atual")
         delete_text(path.parent, path.name, revision)
