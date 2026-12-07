@@ -391,3 +391,33 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(manager.active())
         self.assertFalse(manager.path(identifier, ".request").exists())
         self.assertFalse(manager.path(identifier).exists())
+
+
+    def test_json_body_limit_and_private_validation_response(self):
+        from ptgtp.request_limits import JSON_LIMIT
+        response = self.client.post("/api/texts", content=b"",
+            auth=self.auth, headers={**self.headers, "Content-Length": str(JSON_LIMIT + 1)})
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        private_marker = "PRIVATE_TEST_CONTENT_NOT_TO_ECHO"
+        response = self.client.post("/api/texts", json={"title": [private_marker], "text": "Example"},
+                                    auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(private_marker, response.text)
+
+    def test_edit_document_low_disk_status(self):
+        from unittest.mock import patch
+        from ptgtp.server_storage import LowDiskSpace
+        payload = {"title": "Original", "text": "Hello!", "category": "other"}
+        response = self.client.post("/api/texts", json=payload, auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 201)
+        path = response.json()["path"]
+        url = "/api/library/document"
+        doc = self.client.get(url, params={"path": path}, auth=self.auth).json()
+        with patch("ptgtp.server.require_space", side_effect=LowDiskSpace("Sem espaço")):
+            response = self.client.put(url, params={"path": path},
+                json={**payload, "title": "Alterado", "revision": doc["revision"]},
+                auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 507)
+        self.assertEqual(self.client.get(url, params={"path": path}, auth=self.auth).json()["revision"],
+                         doc["revision"])
