@@ -11,6 +11,7 @@ from .server_store import Store
 from .server_tokenizers import TokenizerRegistry
 from .hardware import available_devices, DeviceError
 from .server_storage import require_space, LowDiskSpace
+from .server_backups import BackupManager
 
 
 def process_job(store, job, stop=None):
@@ -94,6 +95,11 @@ def run(store, stop):
     lock = FileLock(str(store.root / "worker.lock"), timeout=0)
     try:
         with lock:
+            backups = BackupManager(store)
+            mutation_lock = FileLock(str(store.root / "mutation.lock"), timeout=0)
+            # Recuperação também é exclusiva em relação às operações HTTP.
+            with FileLock(str(store.root / "mutation.lock"), timeout=15):
+                backups.recover()
             try:
                 store.publish_devices(available_devices())
             except DeviceError:
@@ -126,6 +132,16 @@ def run(store, stop):
                         continue
                     if (store.root / ".maintenance").exists():
                         stop.wait(0.75)
+                        continue
+                    if backups.active():
+                        try:
+                            with mutation_lock:
+                                identifier = backups.claim()
+                                if identifier:
+                                    backups.process(identifier, stop)
+                                    last_idle = 0.0
+                        except Timeout:
+                            stop.wait(0.75)
                         continue
                     job = store.claim()
                     if job is None:
