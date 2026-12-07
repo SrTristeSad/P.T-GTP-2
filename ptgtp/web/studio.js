@@ -3,6 +3,9 @@ const $ = id => document.getElementById(id);
 let folder = ".";
 let selected = new Set();
 let browsing = false;
+let editor = null, editorDirty = false, editorBusy = false;
+let libraryOffset = 0, libraryData = null, libraryRequest = 0;
+let categoryLabels = {};
 const states = {queued:"Na fila", running:"Processando", completed:"Concluído", failed:"Falhou", cancelled:"Cancelado"};
 function message(text, error=false) {
   $("message").textContent = text;
@@ -27,7 +30,7 @@ async function browse(next=folder) {
   browsing=true;
   try {
     const data=await api("/api/files?folder="+encodeURIComponent(next));
-    if(folder!==next) selected.clear();
+    if(folder!==next){selected.clear();libraryOffset=0;}
     folder=next;
     $("folder").textContent=folder==="."?"/":"/"+folder;
     $("parent").disabled=folder===".";
@@ -46,6 +49,7 @@ async function browse(next=folder) {
       $("files").append(row);
     }
     if(!data.entries.length) $("files").textContent="Pasta vazia. Envie um documento ou cole um texto.";
+    updateEditorLocation();await refreshLibrary();
   } catch(error){message(error.message,true);}
   finally {browsing=false;}
 }
@@ -68,13 +72,141 @@ $("upload").addEventListener("submit",async event=>{
   }catch(error){message(error.message,true);}
   finally {button.disabled=false;await browse();}
 });
-$("paste").addEventListener("submit",async event=>{
-  event.preventDefault();
-  try {
-    await post("/api/texts",{folder,title:$("title").value,category:$("textCategory").value,origin:$("origin").value,text:$("body").value});
-    $("title").value="";$("body").value="";$("origin").value="";message("Texto salvo.");await browse();
-  }catch(error){message(error.message,true);}
+function editorStatus(text, error=false){
+  $("editorStatus").textContent=text;
+  $("editorStatus").classList.toggle("error",error);
+}
+function updateEditorLocation(){
+  $("editorLocation").textContent=editor?editor.path:(folder==="."?"/":"/"+folder);
+}
+function clearPreview(){
+  $("previewPanel").hidden=true;$("cleanedPreview").value="";$("previewCounts").textContent="";
+}
+function displayPreview(records, counts, saved=false){
+  $("cleanedPreview").value=records.join("\n\n");
+  $("previewCounts").textContent=saved?"Versão limpa salva.":records.length+" registro(s) · "+(Object.entries(counts).map(([k,v])=>k+": "+v).join(", ")||"sem ocorrências");
+  $("previewPanel").hidden=false;
+}
+function setEditorBusy(value){
+  editorBusy=value;
+  for(const node of $("paste").querySelectorAll("input,textarea,select,button"))node.disabled=value;
+  $("newText").disabled=value;
+}
+function allowDiscard(){
+  return !editorBusy && (!editorDirty || confirm("Descartar alterações não salvas?"));
+}
+function resetEditor(){
+  editor=null;editorDirty=false;$("paste").reset();$("textCategory").value="other";
+  $("editorTitle").textContent="Novo documento";$("deleteText").hidden=true;
+  clearPreview();updateEditorLocation();
+}
+function editorPayload(clean){
+  return {folder,title:$("title").value,category:$("textCategory").value,
+    origin:$("origin").value,text:$("body").value,clean};
+}
+async function openEditor(path){
+  if(!allowDiscard())return;
+  setEditorBusy(true);
+  try{
+    const data=await api("/api/library/document?path="+encodeURIComponent(path));
+    editor={path,revision:data.revision};editorDirty=false;
+    $("title").value=data.title;$("textCategory").value=data.category;$("origin").value=data.origin;$("body").value=data.text;
+    $("editorTitle").textContent="Editar documento";$("deleteText").hidden=false;
+    $("editorImport").value="";clearPreview();updateEditorLocation();
+    if(data.cleaned_records)displayPreview(data.cleaned_records,{},true);
+    editorStatus("Documento aberto. Salve para aplicar alterações.");
+  }catch(error){editorStatus(error.message,true);}
+  finally{setEditorBusy(false);}
+}
+function renderLibrary(){
+  if(!libraryData)return;
+  const {items,total,offset,page_size}=libraryData;
+  const query=$("libraryFilter").value.trim().toLocaleLowerCase("pt-BR");
+  $("libraryCount").textContent=total+" documento(s) na pasta";
+  $("libraryPage").textContent="Página "+(Math.floor(offset/page_size)+1)+" de "+Math.max(1,Math.ceil(total/page_size));
+  $("libraryPrev").disabled=offset===0;$("libraryNext").disabled=offset+page_size>=total;
+  $("libraryList").replaceChildren();
+  for(const item of items){
+    const category=categoryLabels[item.category]||item.category||"";
+    if(query && !(item.title+" "+category).toLocaleLowerCase("pt-BR").includes(query))continue;
+    const row=document.createElement("div");row.className="library-item";
+    const info=document.createElement("div");
+    const title=document.createElement("strong");title.textContent=item.title;
+    const meta=document.createElement("p");meta.className="note";
+    meta.textContent=item.valid?category+" · "+item.words+" palavras · "+(item.cleaned?"Limpo":"Original"):"Registro inválido ou acima do limite";
+    info.append(title,meta);row.append(info);
+    const button=document.createElement("button");button.type="button";button.textContent="Abrir";button.disabled=!item.valid;
+    button.addEventListener("click",()=>openEditor(item.path));row.append(button);$("libraryList").append(row);
+  }
+  if(!$("libraryList").children.length)$("libraryList").textContent="Nenhum documento nesta página.";
+}
+async function refreshLibrary(){
+  const seq=++libraryRequest,current=folder;
+  try{
+    const data=await api("/api/library?folder="+encodeURIComponent(current)+"&offset="+libraryOffset);
+    if(seq!==libraryRequest||current!==folder)return;
+    if(data.offset>0 && data.offset>=data.total){libraryOffset=Math.max(0,Math.floor((data.total-1)/data.page_size)*data.page_size);await refreshLibrary();return;}
+    libraryData=data;renderLibrary();
+  }catch(error){
+    if(seq===libraryRequest){libraryData=null;$("libraryList").textContent="Não foi possível carregar a biblioteca.";editorStatus(error.message,true);}
+  }
+}
+$("libraryFilter").addEventListener("input",renderLibrary);
+$("libraryPrev").addEventListener("click",()=>{if(libraryData){libraryOffset=Math.max(0,libraryOffset-libraryData.page_size);refreshLibrary();}});
+$("libraryNext").addEventListener("click",()=>{if(libraryData&&libraryOffset+libraryData.page_size<libraryData.total){libraryOffset+=libraryData.page_size;refreshLibrary();}});
+$("newText").addEventListener("click",()=>{if(allowDiscard()){resetEditor();editorStatus("Novo texto.");}});
+for(const id of ["title","textCategory","origin","body"]){
+  $(id).addEventListener("input",()=>{editorDirty=true;clearPreview();});
+}
+$("editorImport").addEventListener("change",async()=>{
+  const file=$("editorImport").files[0];
+  if(!file)return;
+  if(editorDirty && !confirm("Substituir o conteúdo atual pelo arquivo?")){$("editorImport").value="";return;}
+  setEditorBusy(true);
+  try{
+    if(file.size>2097152||!/\.(txt|md)$/i.test(file.name))throw new Error("Selecione TXT ou Markdown de até 2 MiB.");
+    const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    $("body").value=text;
+    if(!$("title").value)$("title").value=file.name.replace(/\.(txt|md)$/i,"").slice(0,200);
+    if(!$("origin").value)$("origin").value=file.name.slice(0,300);
+    editorDirty=true;clearPreview();editorStatus("Arquivo importado para o editor.");
+  }catch(error){editorStatus(error.message,true);}
+  finally{$("editorImport").value="";setEditorBusy(false);}
 });
+$("previewText").addEventListener("click",async()=>{
+  if(editorBusy)return;
+  const body={text:$("body").value,category:$("textCategory").value};
+  setEditorBusy(true);clearPreview();
+  try{
+    const result=await post("/api/library/preview",body);
+    displayPreview(result.records,result.counts);editorStatus("Prévia concluída. Nenhum arquivo foi alterado.");
+  }catch(error){editorStatus(error.message,true);}
+  finally{setEditorBusy(false);}
+});
+$("paste").addEventListener("submit",async event=>{
+  event.preventDefault();if(editorBusy)return;
+  const clean=event.submitter?.id!=="saveRaw",body=editorPayload(clean);
+  setEditorBusy(true);
+  try{
+    if(editor){
+      body.revision=editor.revision;
+      await api("/api/library/document?path="+encodeURIComponent(editor.path),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    }else{await post("/api/texts",body);}
+    resetEditor();editorStatus(clean?"Texto original e versão limpa salvos.":"Original salvo; o worker fará a limpeza na exportação.");
+    await browse();
+  }catch(error){editorStatus(error.message,true);}
+  finally{setEditorBusy(false);}
+});
+$("deleteText").addEventListener("click",async()=>{
+  if(!editor||editorBusy||!confirm("Excluir definitivamente este documento e sua versão limpa?"))return;
+  setEditorBusy(true);
+  try{
+    await post("/api/library/delete?path="+encodeURIComponent(editor.path),{revision:editor.revision});
+    selected.delete(editor.path);resetEditor();editorStatus("Documento excluído.");await browse();
+  }catch(error){editorStatus(error.message,true);}
+  finally{setEditorBusy(false);}
+});
+window.addEventListener("beforeunload",event=>{if(editorDirty){event.preventDefault();event.returnValue="";}});
 async function refreshHardware(){
   const data=await api("/api/hardware");
   const old=$("device").value;
@@ -168,7 +300,7 @@ async function refreshJobs() {
 }
 (async()=>{
   try{
-    const categories=await api("/api/categories");
+    const categories=await api("/api/categories");categoryLabels=categories;
     for(const id of ["category","textCategory"]) {
       for(const [key,label] of Object.entries(categories)){const opt=document.createElement("option");opt.value=key;opt.textContent=label;$(id).append(opt);}
       $(id).value="other";
