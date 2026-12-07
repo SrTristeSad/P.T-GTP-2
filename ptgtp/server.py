@@ -6,7 +6,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,7 @@ from .server_library import (preview_text, create_document, update_document, rem
 from .server_tokenizers import TokenizerRegistry, TOKENIZER_LIMIT
 from .server_storage import inventory, require_space, LowDiskSpace, ARTIFACTS
 from .server_backups import BackupManager, BackupBusy
+from .request_limits import RequestBodyLimit
 from filelock import FileLock, Timeout
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
@@ -125,6 +127,13 @@ def create_app(root=None, password=None):
 
     app = FastAPI(title="P.T-GTP-2 Studio", docs_url=None, redoc_url=None,
                   openapi_url=None, dependencies=[Depends(auth)])
+
+    app.add_middleware(RequestBodyLimit)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Evitar que a resposta de validação devolva conteúdo original ou dados privados.
+        return JSONResponse(status_code=422, content={"detail": "Campos inválidos. Revise os valores enviados."})
 
     @app.middleware("http")
     async def secure_headers(request, call_next):
@@ -291,7 +300,7 @@ def create_app(root=None, password=None):
                     if size > MAX_UPLOAD:
                         raise HTTPException(413, "Limite de 64 MiB por arquivo")
                     require_space(parent, len(chunk))
-                    stream.write(chunk)
+                    await run_in_threadpool(stream.write, chunk)
             if not size:
                 raise HTTPException(400, "Arquivo vazio")
             # Publicação atômica sem sobrescrever outro arquivo.
@@ -355,6 +364,8 @@ def create_app(root=None, password=None):
             return {"path": path, "revision": revision}
         except (SourceBusy, RevisionConflict) as exc:
             raise HTTPException(409, str(exc))
+        except LowDiskSpace as exc:
+            raise HTTPException(507, str(exc))
         except PreviewBusy:
             raise HTTPException(429, "Outra prévia em processamento; tente novamente")
         except (OSError, ValueError):
@@ -437,7 +448,8 @@ def create_app(root=None, password=None):
 def main():
     import uvicorn
     uvicorn.run("ptgtp.server:create_app", factory=True, host="127.0.0.1",
-                port=int(os.environ.get("PTGTP_PORT", "8765")), access_log=False)
+                port=int(os.environ.get("PTGTP_PORT", "8765")), access_log=False,
+                limit_concurrency=32, timeout_keep_alive=5)
 
 
 if __name__ == "__main__":
