@@ -40,7 +40,7 @@ def inventory(root, *, max_entries=50000, seconds=2):
         nonlocal complete
         complete = False
 
-    for name in ("inputs", "outputs", "tokenizers", "scratch"):
+    for name in ("inputs", "outputs", "tokenizers", "scratch", "backups"):
         base = root / name
         size, files = 0, 0
         if base.is_dir() and not base.is_symlink():
