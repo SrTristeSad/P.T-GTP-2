@@ -102,3 +102,73 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/health", auth=self.auth).status_code, 200)
         marker.unlink()
         self.assertEqual(self.upload().status_code, 201)
+
+
+    def test_worker_devices_only_from_matching_active_release(self):
+        store = Store(self.root)
+        store.publish_devices([("cpu", "CPU"), ("cuda:0", "GPU de teste")])
+        self.assertEqual(self.client.get("/api/hardware", auth=self.auth).json(),
+                         {"devices": [{"id": "cpu", "label": "CPU"}]})
+        store.heartbeat("idle")
+        self.assertEqual(self.client.get("/api/hardware", auth=self.auth).json()["devices"][1]["id"], "cuda:0")
+        store.heartbeat("stopped")
+        self.assertEqual(len(self.client.get("/api/hardware", auth=self.auth).json()["devices"]), 1)
+        self.assertEqual(self.upload().status_code, 201)
+        response = self.client.post("/api/jobs", json={"device": "cuda:0"},
+                                    auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 400)
+
+    def test_old_queue_options_still_work(self):
+        self.assertEqual(self.upload().status_code, 201)
+        store = Store(self.root)
+        job_id = store.create(["a.txt"], {"split": False, "quality": False, "advanced": False})
+        process_job(store, store.claim())
+        self.assertEqual(store.get(job_id)["state"], "completed")
+
+    def test_invalid_tokenizer_is_rejected(self):
+        self.assertEqual(self.upload().status_code, 201)
+        self.assertEqual(self.client.post("/api/tokenizers", content=b"not json",
+                                          auth=self.auth, headers=self.headers).status_code, 400)
+        self.assertEqual(self.client.get("/api/tokenizers", auth=self.auth).json(), [])
+        for identifier in ("../escape", "0" * 64, None):
+            response = self.client.post("/api/jobs",
+                                        json={"advanced": False, "profile": "tokens", "tokenizer_id": identifier},
+                                        auth=self.auth, headers=self.headers)
+            self.assertEqual(response.status_code, 400)
+
+    def test_real_tokenizer_pipeline(self):
+        import hashlib
+        import json
+        try:
+            from tokenizers import Tokenizer
+            from tokenizers.models import WordLevel
+            from tokenizers.pre_tokenizers import Whitespace
+        except ImportError:
+            self.skipTest("Instale tokenizers")
+        tok = Tokenizer(WordLevel({"[UNK]": 0, "ola": 1, "mundo": 2}, unk_token="[UNK]"))
+        tok.pre_tokenizer = Whitespace()
+        raw = tok.to_str().encode()
+        identifier = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(self.client.post("/api/tokenizers", content=raw,
+                                          auth=self.auth).status_code, 403)
+        for _ in range(2):
+            response = self.client.post("/api/tokenizers", content=raw,
+                                        auth=self.auth, headers=self.headers)
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.json()["id"], identifier)
+        self.assertEqual(len(self.client.get("/api/tokenizers", auth=self.auth).json()), 1)
+        self.assertEqual(self.client.get("/api/files", auth=self.auth).json()["entries"], [])
+        self.assertEqual(self.upload(body=b"ola mundo ola").status_code, 201)
+        response = self.client.post("/api/jobs", json={"advanced": False, "quality": False,
+                                    "profile": "tokens", "tokenizer_id": identifier, "max_tokens": 2},
+                                    auth=self.auth, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        store = Store(self.root)
+        job_id = response.json()["id"]
+        process_job(store, store.claim())
+        self.assertEqual(store.get(job_id)["state"], "completed")
+        url = f"/api/jobs/{job_id}/download/"
+        rows = [json.loads(line) for line in self.client.get(url+"train.jsonl", auth=self.auth).text.splitlines()]
+        self.assertEqual([i for row in rows for i in row["input_ids"]], [1,2,1])
+        manifest = self.client.get(url+"train.manifest.json", auth=self.auth).json()
+        self.assertEqual(manifest["tokenizer_sha256"], identifier)
