@@ -30,7 +30,7 @@ install -d -m 0700 -o root -g root "$APP/backups"
 release="$(mktemp -d "$APP/releases/release-$(date -u +%Y%m%dT%H%M%S)-XXXXXX")"
 release_id="$(basename "$release")"
 scratch="$(mktemp -d "$APP/backups/.upgrade-XXXXXX")"
-backup="$APP/backups/$release_id.tar.gz"
+backup="$APP/backups/$release_id.zip"
 api_paused=0
 worker_paused=0
 switched=0
@@ -101,9 +101,8 @@ systemctl stop "$WORKER"
 maintenance=1
 
 # Backup consistente da instalação parada. Inclui originais, resultados e senha.
-tar -C / --exclude=var/lib/ptgtp/.maintenance -czf "$scratch/data.tar.gz" var/lib/ptgtp etc/ptgtp
-chmod 0600 "$scratch/data.tar.gz"
-mv "$scratch/data.tar.gz" "$backup"
+python3 "$SOURCE/deploy/backup_data.py" create "$backup"
+python3 "$SOURCE/deploy/backup_data.py" verify "$backup"
 echo "Backup privado: $backup"
 
 install -d -m 0755 "$API_DROP" "$WORKER_DROP"
