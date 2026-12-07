@@ -100,6 +100,10 @@ def create_app(root=None, password=None):
     def css():
         return FileResponse(ASSETS / "studio.css", media_type="text/css")
 
+    @app.get("/api/health")
+    def health():
+        return store.health()
+
     @app.get("/api/categories")
     def categories():
         return CATEGORIES
