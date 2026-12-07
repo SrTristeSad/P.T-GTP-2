@@ -14,6 +14,9 @@ from pydantic import BaseModel, Field
 from .core import SUPPORTED
 from .library import CATEGORIES, save_text
 from .server_store import Store, MAX_UPLOAD, MAX_SOURCES
+from .server_tokenizers import TokenizerRegistry, TOKENIZER_LIMIT
+from typing import Literal
+from starlette.concurrency import run_in_threadpool
 
 ASSETS = Path(__file__).with_name("web")
 DOWNLOADS = {"train.jsonl", "validation.jsonl", "quality.jsonl", "train.manifest.json"}
@@ -31,6 +34,11 @@ class JobRequest(BaseModel):
     split: bool = False
     validation_fraction: float = Field(default=0.1, gt=0, lt=1)
     field: str = Field(default="text", min_length=1, max_length=100)
+    profile: Literal["text", "tokens"] = "text"
+    tokenizer_id: str | None = Field(default=None, max_length=64)
+    max_tokens: int = Field(default=2048, ge=2, le=131072)
+    device: str = Field(default="cpu", max_length=32)
+    batch_size: int = Field(default=128, ge=1, le=4096)
 
 
 class TextRequest(BaseModel):
@@ -62,6 +70,7 @@ def create_app(root=None, password=None):
         raise RuntimeError("Configure PTGTP_DATA_DIR e PTGTP_ADMIN_PASSWORD (mínimo 24 caracteres ASCII)")
     expected = hashlib.sha256(password.encode()).digest()
     store = Store(root)
+    registry = TokenizerRegistry(store.root)
     security = HTTPBasic(realm="P.T-GTP-2 Studio")
 
     def auth(credentials: HTTPBasicCredentials = Depends(security)):
@@ -105,6 +114,27 @@ def create_app(root=None, password=None):
     @app.get("/api/health")
     def health():
         return store.health()
+
+    @app.get("/api/hardware")
+    def hardware():
+        return {"devices": [{"id": key, "label": label} for key, label in store.devices()]}
+
+    @app.get("/api/tokenizers")
+    def tokenizers():
+        return registry.list()
+
+    @app.post("/api/tokenizers", dependencies=[Depends(mutation)], status_code=201)
+    async def register_tokenizer(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > TOKENIZER_LIMIT:
+                raise HTTPException(413, "Limite de 32 MiB por tokenizer")
+            raw.extend(chunk)
+        try:
+            identifier = await run_in_threadpool(registry.register, bytes(raw))
+            return {"id": identifier}
+        except (OSError, ValueError):
+            raise HTTPException(400, "Tokenizer JSON incompatível")
 
     @app.get("/api/categories")
     def categories():
@@ -179,6 +209,12 @@ def create_app(root=None, password=None):
         try:
             if body.category not in CATEGORIES:
                 raise ValueError("Categoria inválida")
+            if body.advanced and body.device not in dict(store.devices()):
+                raise ValueError("Dispositivo indisponível")
+            if body.profile == "tokens":
+                registry.verified_path(body.tokenizer_id)
+            elif body.tokenizer_id is not None:
+                raise ValueError("Tokenizer só é aceito no perfil tokenizado")
             if body.files:
                 sources = sorted({store.input_path(p).relative_to(store.inputs).as_posix() for p in body.files})
             else:
