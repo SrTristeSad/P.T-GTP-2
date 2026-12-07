@@ -1,6 +1,7 @@
 """Fila de backups web. Sem elevação de privilégio ou restauração pela API."""
 import os
 import re
+import shutil
 import time
 from uuid import uuid4
 
@@ -106,6 +107,10 @@ class BackupManager:
             self.path(identifier, ".request").unlink(missing_ok=True)
             self.path(identifier).unlink(missing_ok=True)
             self.finish(identifier, "failed", error="Worker interrompido; crie outro backup")
+        # TemporaryDirectory pode sobrar após SIGKILL. O lock exclui compactação concorrente.
+        for path in self.folder.glob(".ptgtp-backup-*"):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
         known = {item["id"] for item in self.list() if item["state"] == "queued"}
         for path in self.folder.glob("*.request"):
             if IDENTIFIER.fullmatch(path.stem) and path.stem not in known and not path.is_symlink():
