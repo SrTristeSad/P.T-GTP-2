@@ -278,7 +278,7 @@ async function refreshStorage(){
     $("diskStatus").textContent=bytesLabel(data.free_bytes)+" livres de "+bytesLabel(data.total_bytes)+" · Reserva: "+bytesLabel(data.reserve_bytes)+(data.low_space?" · Espaço insuficiente":"")+(data.complete?"":" · Inventário parcial");
     $("diskStatus").classList.toggle("error",data.low_space);
     $("storageAreas").replaceChildren();
-    for(const [key,label] of Object.entries({inputs:"Documentos",outputs:"Resultados",tokenizers:"Tokenizers",scratch:"Temporários"})){
+    for(const [key,label] of Object.entries({inputs:"Documentos",outputs:"Resultados",tokenizers:"Tokenizers",scratch:"Temporários",backups:"Backups"})){
       const area=data.areas[key],card=document.createElement("div");card.className="storage-metric";
       const heading=document.createElement("span");heading.className="note";heading.textContent=label;
       const size=document.createElement("strong");size.textContent=bytesLabel(area.bytes);
@@ -328,6 +328,59 @@ async function refreshResults(){
 $("storageRefresh").addEventListener("click",()=>Promise.all([refreshStorage(),refreshResults()]));
 $("resultsPrev").addEventListener("click",()=>{if(resultPage){resultOffset=Math.max(0,resultOffset-resultPage.limit);refreshResults();}});
 $("resultsNext").addEventListener("click",()=>{if(resultPage&&resultOffset+resultPage.limit<resultPage.total){resultOffset+=resultPage.limit;refreshResults();}});
+let backupBusy=false, backupActive=false;
+const backupStates={queued:"Na fila",running:"Criando e verificando",ready:"Disponível",failed:"Falhou"};
+function updateBackupButton(){
+  $("backupCreate").disabled=backupBusy||backupActive||!$("backupConsent").checked;
+}
+async function refreshBackups(){
+  if(backupBusy)return;
+  backupBusy=true;updateBackupButton();
+  try{
+    const data=await api("/api/backups");
+    backupActive=data.active;
+    $("backupStatus").textContent=data.active?"Backup pendente ou em execução. Alterações temporariamente bloqueadas.":"";
+    $("backupList").replaceChildren();
+    for(const item of data.items){
+      const row=document.createElement("div");row.className="stored-result";
+      const info=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("p");
+      title.textContent="Backup "+item.id.slice(0,8);detail.className="note";
+      detail.textContent=(backupStates[item.state]||item.state)+" · "+item.created+" UTC"+(item.state==="ready"?" · "+bytesLabel(item.bytes):"");
+      info.append(title,detail);
+      if(item.error){const p=document.createElement("p");p.className="error";p.textContent=item.error;info.append(p);}
+      const actions=document.createElement("div");actions.className="downloads";
+      if(item.state==="ready"){
+        const link=document.createElement("a");link.href="/api/backups/"+item.id+"/download";link.textContent="Baixar ZIP";actions.append(link);
+      }
+      if(item.state!=="running"){
+        const remove=document.createElement("button");remove.type="button";remove.textContent=item.state==="queued"?"Cancelar solicitação":"Excluir backup";
+        remove.disabled=data.active&&item.state!=="queued";
+        remove.addEventListener("click",async()=>{
+          if(!confirm(item.state==="queued"?"Cancelar este backup ainda na fila?":"Excluir definitivamente este backup do servidor?"))return;
+          remove.disabled=true;
+          try{await post("/api/backups/"+item.id+"/delete",{});}
+          catch(error){message(error.message,true);}
+          finally{await Promise.all([refreshBackups(),refreshStorage()]);}
+        });
+        actions.append(remove);
+      }
+      row.append(info,actions);$("backupList").append(row);
+    }
+    if(!data.items.length)$("backupList").textContent="Nenhum backup criado pelo painel.";
+  }catch(error){$("backupStatus").textContent="Não foi possível consultar os backups.";message(error.message,true);}
+  finally{backupBusy=false;updateBackupButton();}
+}
+$("backupConsent").addEventListener("change",updateBackupButton);
+$("backupRefresh").addEventListener("click",refreshBackups);
+$("backupCreate").addEventListener("click",async()=>{
+  if(backupBusy||backupActive||!$("backupConsent").checked)return;
+  backupBusy=true;updateBackupButton();
+  try{
+    await post("/api/backups",{include_credentials:true});backupActive=true;$("backupConsent").checked=false;
+    message("Backup solicitado ao worker. Você pode fechar o navegador.");
+  }catch(error){message(error.message,true);}
+  finally{backupBusy=false;await refreshBackups();}
+});
 let polling=false;
 async function refreshJobs() {
   if(polling)return;
@@ -370,6 +423,6 @@ async function refreshJobs() {
       for(const [key,label] of Object.entries(categories)){const opt=document.createElement("option");opt.value=key;opt.textContent=label;$(id).append(opt);}
       $(id).value="other";
     }
-    await browse();await Promise.all([refreshHardware(),refreshTokenizers()]);await refreshJobs();await Promise.all([refreshStorage(),refreshResults()]);setInterval(refreshJobs,3000);
+    await browse();await Promise.all([refreshHardware(),refreshTokenizers()]);await refreshJobs();await Promise.all([refreshStorage(),refreshResults(),refreshBackups()]);setInterval(refreshJobs,3000);setInterval(refreshBackups,5000);
   }catch(error){message(error.message,true);}
 })();
