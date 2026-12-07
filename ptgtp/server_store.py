@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -34,6 +35,10 @@ class Store:
                 options TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
                 cancel INTEGER NOT NULL DEFAULT 0, report TEXT, error TEXT
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_health (
+                id INTEGER PRIMARY KEY CHECK(id=1), seen REAL NOT NULL,
+                release TEXT NOT NULL, state TEXT NOT NULL
             )""")
 
     @contextmanager
@@ -158,6 +163,26 @@ class Store:
             db.execute("UPDATE jobs SET state=?,report=?,error=? WHERE id=?",
                        (state, json.dumps(report) if report is not None else None, error, job_id))
             return state
+
+    def heartbeat(self, state):
+        if state not in {"idle", "working", "stopped"}:
+            raise ValueError("Estado inválido")
+        release = os.environ.get("PTGTP_RELEASE", "local")
+        with self.connection() as db:
+            db.execute("""INSERT INTO worker_health(id,seen,release,state) VALUES(1,?,?,?)
+                          ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,
+                          release=excluded.release,state=excluded.state""",
+                       (time.time(), release, state))
+
+    def health(self):
+        with self.connection() as db:
+            worker = db.execute("SELECT seen,release,state FROM worker_health WHERE id=1").fetchone()
+            queue = dict(db.execute("SELECT state,count(*) FROM jobs WHERE state IN ('queued','running') GROUP BY state").fetchall())
+        return {"release": os.environ.get("PTGTP_RELEASE", "local"),
+                "database": "ok", "queued": queue.get("queued", 0), "running": queue.get("running", 0),
+                "worker": None if worker is None else {
+                    "release": worker["release"], "state": worker["state"],
+                    "age_seconds": round(max(0, time.time() - worker["seen"]), 1)}}
 
     def interrupted(self):
         with self.connection() as db:
