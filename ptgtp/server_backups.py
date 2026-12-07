@@ -1,6 +1,7 @@
 """Fila de backups web. Sem elevação de privilégio ou restauração pela API."""
 import os
 import re
+import time
 from uuid import uuid4
 
 from .backup_data import config_bytes, create, verify_or_extract
@@ -114,11 +115,16 @@ class BackupManager:
         target = self.path(identifier)
         secret = self.path(identifier, ".request")
         try:
+            last = -10.0
             def checkpoint():
+                nonlocal last
                 if stop is not None and stop.is_set():
                     raise InterruptedError("Worker interrompido")
-                require_space(self.folder)
-                self.store.heartbeat("working")
+                now = time.monotonic()
+                if now - last >= 3:
+                    require_space(self.folder)
+                    self.store.heartbeat("working")
+                    last = now
             checkpoint()
             create(self.store.root, secret, target, checkpoint=checkpoint)
             verify_or_extract(target, checkpoint=checkpoint)
