@@ -18,7 +18,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install ".[documents,neural,tokenization,server,server-test]"
-      - run: bash -n deploy/install-vps.sh && bash -n deploy/update-vps.sh
+      - run: bash -n deploy/install-vps.sh && bash -n deploy/update-vps.sh && bash -n deploy/backup-vps.sh && bash -n deploy/restore-vps.sh
         if: runner.os == 'Linux'
-      - run: python -m py_compile deploy/check-vps.py
+      - run: python -m py_compile deploy/check-vps.py deploy/backup_data.py
       - run: python -m unittest discover -s tests -v
