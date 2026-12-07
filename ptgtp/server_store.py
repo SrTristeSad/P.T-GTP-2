@@ -3,12 +3,14 @@ import json
 import os
 import re
 import sqlite3
+import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 from .core import SUPPORTED
+from .server_storage import artifact_sizes, require_space
 
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_SOURCES = 10000
@@ -25,7 +27,8 @@ class Store:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.inputs = self.root / "inputs"
         self.outputs = self.root / "outputs"
-        for folder in (self.inputs, self.outputs):
+        self.scratch = self.root / "scratch"
+        for folder in (self.inputs, self.outputs, self.scratch):
             if folder.is_symlink():
                 raise ValueError("Diretório de dados não pode ser link simbólico")
             folder.mkdir(mode=0o700, exist_ok=True)
@@ -120,6 +123,7 @@ class Store:
         job_id = uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            require_space(self.root)
             if not sources or len(sources) > MAX_SOURCES:
                 raise ValueError("Quantidade de fontes inválida")
             sources = sorted({self.input_path(p).relative_to(self.inputs).as_posix() for p in sources})
@@ -148,6 +152,51 @@ class Store:
         with self.connection() as db:
             rows = db.execute("SELECT * FROM jobs ORDER BY created DESC, rowid DESC LIMIT 100").fetchall()
         return [self.public(r) for r in rows]
+
+    def results(self, offset=0, limit=25):
+        with self.connection() as db:
+            total = db.execute("SELECT count(*) FROM jobs WHERE state IN ('completed','purging')").fetchone()[0]
+            rows = db.execute("SELECT * FROM jobs WHERE state IN ('completed','purging') ORDER BY created DESC,rowid DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+        items = []
+        for row in rows:
+            job = self.public(row)
+            try:
+                job["artifacts"] = artifact_sizes(self.output_dir(job["id"]))
+            except (OSError, ValueError):
+                job["artifacts"] = {}
+            items.append(job)
+        return {"items": items, "total": total, "offset": offset, "limit": limit}
+
+    def purge_result(self, job_id):
+        """Marca o resultado indisponível antes de removê-lo; permite repetir falhas."""
+        folder = self.output_dir(job_id)
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise ValueError("Tarefa inexistente")
+            if row["state"] == "purged":
+                return
+            if row["state"] not in {"completed", "purging"}:
+                raise SourceBusy("Somente resultados concluídos podem ser excluídos")
+            db.execute("UPDATE jobs SET state='purging' WHERE id=?", (job_id,))
+        # O worker nunca escreve em uma tarefa concluída.
+        if folder.exists():
+            try:
+                shutil.rmtree(folder)
+            except FileNotFoundError:
+                if folder.exists():
+                    raise
+        with self.connection() as db:
+            db.execute("UPDATE jobs SET state='purged' WHERE id=? AND state='purging'", (job_id,))
+
+    def scratch_dir(self, job_id):
+        if not ID.fullmatch(job_id):
+            raise ValueError("Tarefa inválida")
+        path = self.scratch / job_id
+        if path.is_symlink():
+            raise ValueError("Diretório temporário inválido")
+        return path
 
     def claim(self):
         with self.connection() as db:
