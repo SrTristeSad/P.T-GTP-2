@@ -8,6 +8,8 @@ from threading import Event
 
 from .core import prepare, ProcessingCancelled
 from .server_store import Store
+from .server_tokenizers import TokenizerRegistry
+from .hardware import available_devices, DeviceError
 
 
 def process_job(store, job, stop=None):
@@ -32,10 +34,14 @@ def process_job(store, job, stop=None):
 
     try:
         store.heartbeat("working")
-        folder = store.output_dir(job_id)
-        folder.mkdir(mode=0o700, exist_ok=False)
+        target = store.output_dir(job_id)
+        target.mkdir(mode=0o700, exist_ok=False)
+        folder = target
         sources = [store.input_path(p) for p in json.loads(job["sources"])]
         options = json.loads(job["options"])
+        tokenizer_id = options.pop("tokenizer_id", None)
+        if options.get("profile") == "tokens":
+            options["tokenizer_path"] = TokenizerRegistry(store.root).verified_path(tokenizer_id)
         split = options.pop("split")
         quality = options.pop("quality")
         options["quality_neural"] = options.get("advanced", False)
@@ -65,6 +71,10 @@ def run(store, stop):
     lock = FileLock(str(store.root / "worker.lock"), timeout=0)
     try:
         with lock:
+            try:
+                store.publish_devices(available_devices())
+            except DeviceError:
+                store.publish_devices([])
             # Não publicar resultados parciais de uma execução interrompida.
             for job_id in store.interrupted():
                 folder = store.output_dir(job_id)
