@@ -81,3 +81,24 @@ class ServerTests(unittest.TestCase):
         process_job(store, store.claim())
         self.assertEqual(store.get(job_id)["state"], "failed")
         self.assertFalse(store.output_dir(job_id).exists())
+
+    def test_worker_health_requires_auth_and_reports_release(self):
+        self.assertEqual(self.client.get("/api/health").status_code, 401)
+        empty = self.client.get("/api/health", auth=self.auth).json()
+        self.assertIsNone(empty["worker"])
+        store = Store(self.root)
+        store.heartbeat("idle")
+        data = self.client.get("/api/health", auth=self.auth).json()
+        self.assertEqual(data["database"], "ok")
+        self.assertEqual(data["worker"]["release"], data["release"])
+        self.assertEqual(data["worker"]["state"], "idle")
+        self.assertEqual(data["queued"], 0)
+        self.assertLess(data["worker"]["age_seconds"], 20)
+
+    def test_maintenance_blocks_mutations_only(self):
+        marker = self.root / ".maintenance"
+        marker.touch()
+        self.assertEqual(self.upload().status_code, 503)
+        self.assertEqual(self.client.get("/api/health", auth=self.auth).status_code, 200)
+        marker.unlink()
+        self.assertEqual(self.upload().status_code, 201)
