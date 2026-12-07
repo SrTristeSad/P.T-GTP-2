@@ -124,6 +124,9 @@ def run(store, stop):
                     except LowDiskSpace:
                         stop.wait(5)
                         continue
+                    if (store.root / ".maintenance").exists():
+                        stop.wait(0.75)
+                        continue
                     job = store.claim()
                     if job is None:
                         stop.wait(0.75)
