@@ -67,7 +67,7 @@ class Worker(QObject):
         except DeviceError as exc:
             self.failed.emit(str(exc))
         except ValueError:
-            self.failed.emit("Entrada ou configuração inválida. Confira os formatos, os campos JSON/CSV, a camada textual do PDF e a quantidade de fontes independentes.")
+            self.failed.emit("Entrada ou configuração inválida. Confira os formatos, os campos JSON/CSV, a camada textual do PDF e a quantidade de fontes independentes e o limite de 16 Mi caracteres por registro (divida documentos muito grandes).")
         except Exception as exc:
             self.failed.emit("Falha no processamento: " + type(exc).__name__)
         finally:
