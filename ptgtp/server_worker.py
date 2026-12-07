@@ -1,0 +1,90 @@
+"""Worker independente: tarefas continuam sem navegador ou processo HTTP."""
+import json
+import os
+import shutil
+import signal
+import time
+from threading import Event
+
+from .core import prepare, ProcessingCancelled
+from .server_store import Store
+
+
+def process_job(store, job, stop=None):
+    job_id = job["id"]
+    folder = None
+    last_check = 0.0
+    cancelled = False
+
+    def check_cancel():
+        nonlocal last_check, cancelled
+        if stop is not None and stop.is_set():
+            return True
+        now = time.monotonic()
+        if now - last_check >= 0.25:
+            cancelled = store.cancelled(job_id)
+            last_check = now
+        return cancelled
+
+    try:
+        folder = store.output_dir(job_id)
+        folder.mkdir(mode=0o700, exist_ok=False)
+        sources = [store.input_path(p) for p in json.loads(job["sources"])]
+        options = json.loads(job["options"])
+        split = options.pop("split")
+        quality = options.pop("quality")
+        options["quality_neural"] = options.get("advanced", False)
+        report = prepare(sources, folder / "train.jsonl",
+                         validation_output=folder / "validation.jsonl" if split else None,
+                         quality_report=folder / "quality.jsonl" if quality else None,
+                         progress=lambda done, total: store.progress(job_id, done, total),
+                         cancelled=check_cancel, **options)
+        if store.cancelled(job_id) or (stop is not None and stop.is_set()):
+            raise ProcessingCancelled()
+        state = store.finish(job_id, "completed", report=report)
+        if state != "completed":
+            shutil.rmtree(folder, ignore_errors=True)
+    except ProcessingCancelled:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+        store.finish(job_id, "cancelled")
+    except Exception as exc:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+        # Nunca expor texto original, caminhos internos ou exceções detalhadas no painel.
+        store.finish(job_id, "failed", error=f"Falha de preparação ({type(exc).__name__}). Revise arquivos e configuração.")
+
+
+def run(store, stop):
+    from filelock import FileLock, Timeout
+    lock = FileLock(str(store.root / "worker.lock"), timeout=0)
+    try:
+        with lock:
+            # Não publicar resultados parciais de uma execução interrompida.
+            for job_id in store.interrupted():
+                folder = store.output_dir(job_id)
+                if folder.is_dir():
+                    shutil.rmtree(folder)
+                store.finish(job_id, "failed", error="Worker interrompido. Crie uma nova tarefa.")
+            while not stop.is_set():
+                job = store.claim()
+                if job is None:
+                    stop.wait(0.75)
+                else:
+                    process_job(store, job, stop)
+    except Timeout:
+        raise SystemExit("Já existe um worker ativo para esta instalação.")
+
+
+def main():
+    root = os.environ.get("PTGTP_DATA_DIR")
+    if not root:
+        raise SystemExit("Configure PTGTP_DATA_DIR")
+    stop = Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    run(Store(root), stop)
+
+
+if __name__ == "__main__":
+    main()
